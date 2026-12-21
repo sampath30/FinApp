@@ -89,8 +89,9 @@ BANKS = {
     "Central Bank": "CENTRALBK.NS",
     "UCO Bank": "UCOBANK.NS",
     "SBI": "SBIN.NS",
+    "HDFC Bank": "HDFCBANK.NS",
 }
-# FINAPP is focused on the five-bank universe; non-bank stocks are excluded.
+# FINAPP is focused on the six-bank universe; non-bank stocks are excluded.
 STOCKS = dict(BANKS)
 NIFTY = "^NSEI"
 UP, DOWN = "#0f9d76", "#d64550"
@@ -231,10 +232,10 @@ PAGES = ["🏠 Overview", "📈 Live market", "🔎 Stock analysis", "📝 Paper
 page = st.sidebar.radio("Menu", PAGES, label_visibility="collapsed")
 st.sidebar.divider()
 
-# Five unique bank tickers are shared consistently across all app tabs.
+# Six unique bank tickers are shared consistently across all app tabs.
 name = st.sidebar.selectbox(
     "Select bank stock", list(STOCKS.keys()), key="selected_bank",
-    help="All five banks are displayed in the Live Market and Stock Analysis comparison tables."
+    help="All six banks are displayed in the Live Market and Stock Analysis comparison tables."
 )
 symbol = STOCKS[name]
 refresh = st.sidebar.select_slider("Refresh every (seconds)", [30, 60, 120, 300], value=60)
@@ -255,17 +256,19 @@ def live_market():
 
     st.subheader("All Bank Stocks — Market Watchlist")
     snapshots = bank_snapshot(rf)
-    card_cols = st.columns(5)
-    for col, item in zip(card_cols, snapshots):
-        with col.container(border=True):
-            metric = item["metrics"]
-            st.caption(item["Bank"])
-            if metric is None:
-                st.metric("Last price", "No data")
-                st.caption(item["NSE Symbol"])
-            else:
-                st.metric("Last price", f"₹{metric['price']:,.2f}", f"{metric['day_change']:+.2f}%")
-                st.caption(item["NSE Symbol"])
+    # Render every bank in the dropdown; use two rows of three cards for six banks.
+    for start in range(0, len(snapshots), 3):
+        card_cols = st.columns(3)
+        for col, item in zip(card_cols, snapshots[start:start + 3]):
+            with col.container(border=True):
+                metric = item["metrics"]
+                st.caption(item["Bank"])
+                if metric is None:
+                    st.metric("Last price", "No data")
+                    st.caption(item["NSE Symbol"])
+                else:
+                    st.metric("Last price", f"₹{metric['price']:,.2f}", f"{metric['day_change']:+.2f}%")
+                    st.caption(item["NSE Symbol"])
 
     st.subheader("Bank-wise Market Data & Risk Indicators")
     st.caption("The table includes every bank in the Select bank stock dropdown. Metrics use the latest available one-year daily history.")
@@ -341,7 +344,7 @@ if page == PAGES[0]:
     <section class="finapp-hero">
       <div class="finapp-eyebrow">Markets • Analytics • Research</div>
       <h1>FINAPP</h1>
-      <p>Your all-in-one banking-sector market workspace. Track five major Indian bank stocks,
+      <p>Your all-in-one banking-sector market workspace. Track six major Indian bank stocks,
       explore market movements, analyse risk and fundamentals, test portfolio ideas and practise trading.</p>
       <span class="finapp-chip">📈 Live market watch</span>
       <span class="finapp-chip">📊 Quantitative insights</span>
@@ -365,7 +368,7 @@ elif page == PAGES[1]:
 
 elif page == PAGES[2]:
     st.title("Bank Stock Analysis")
-    st.caption("Compare all five banks first, then explore detailed metrics for the selected bank.")
+    st.caption("Compare all six banks first, then explore detailed metrics for the selected bank.")
     st.markdown("---")
 
     st.subheader("All-Bank Performance & Risk Comparison")
@@ -464,7 +467,7 @@ elif page == PAGES[2]:
 
 elif page == PAGES[3]:
     st.title("Paper Trading")
-    st.caption("Practise buying and selling the five supported bank stocks with virtual money. No real orders are placed.")
+    st.caption("Practise buying and selling the six supported bank stocks with virtual money. No real orders are placed.")
     st.subheader("Order Entry")
     st.session_state.setdefault("cash", 1_000_000.0)
     st.session_state.setdefault("holdings", {})
@@ -502,7 +505,7 @@ elif page == PAGES[3]:
 
 elif page == PAGES[4]:
     st.title("Portfolio Optimisation")
-    st.caption("Build and compare portfolios using Bank of Baroda, Union Bank, Central Bank, UCO Bank and SBI.")
+    st.caption("Build and compare portfolios using Bank of Baroda, Union Bank, Central Bank, UCO Bank, SBI and HDFC Bank.")
     st.subheader("Portfolio Inputs")
     picks = st.multiselect("Bank stocks", list(BANKS), default=list(BANKS))
     years = st.radio("History", ["1y", "5y"], index=1, horizontal=True)
@@ -560,11 +563,12 @@ elif page == PAGES[5]:
                ["Test window: buy-and-hold", "27.0%", "35.0%"],
                ["Test window: ARDL rule", "10.1%", "16.3%"],
                ["Full sample: SMA 5/20", "-0.2%", "79.7%"]])
-        bars("Price change by bank", list(BANKS),
+        st.caption("The fixed price-change figures below are from the original four-bank research output; HDFC Bank is included in live analysis and portfolio tools, but was not part of that saved result set.")
+        bars("Original research price change by bank", ["Bank of Baroda", "Union Bank", "Central Bank", "UCO Bank"],
              {"1 year %": [6.4, 39.1, -8.1, -18.5], "5 years %": [340.2, 484.7, 63.7, 90.9]})
         st.warning("No trading rule beat buy-and-hold on return. The 1-year optimum (100% Union) is unstable.")
-    st.subheader("Five-Stock Portfolio Analysis")
-    with st.expander("Five-stock portfolio"):
+    st.subheader("Saved Five-Stock Portfolio Analysis")
+    with st.expander("Original five-stock portfolio results"):
         cols = ["Portfolio", "Return %", "Volatility %", "Sharpe"]
         saved = {"5 years": [["Equal weight", 9.1, 15.2, 0.22], ["Min variance", 11.5, 14.1, 0.41],
                              ["Max Sharpe", 21.7, 16.7, 0.95], ["Risk parity", 9.9, 14.6, 0.28],
