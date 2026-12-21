@@ -1,320 +1,299 @@
-from pathlib import Path
+import importlib.util
+
 import streamlit as st
-import pandas as pd
-import numpy as np
-import plotly.express as px
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, accuracy_score, roc_auc_score
-from sklearn.model_selection import train_test_split
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
-st.set_page_config(page_title="Indian Banking & Markets Analytics", page_icon="📊", layout="wide")
-
-# Resolve workbook locations whether this file is deployed at the repository root
-# or run from a different working directory.
-BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
-if not DATA_DIR.exists():
-    DATA_DIR = BASE_DIR
-
-def find_file(*names):
-    for name in names:
-        candidate = DATA_DIR / name
-        if candidate.exists():
-            return candidate
-    raise FileNotFoundError(
-        f"Could not find any of {', '.join(names)}. Put the Excel workbooks in a folder named 'data' beside app.py."
-    )
-
-@st.cache_data(show_spinner=False)
-def market_data():
-    df = pd.read_excel(find_file("data_used.xlsx"))
-    if "Date" not in df.columns:
-        raise ValueError("data_used.xlsx must contain a 'Date' column.")
-    df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
-    return df.dropna(subset=["Date"]).sort_values("Date")
-
-@st.cache_data(show_spinner=False)
-def lag_data():
-    path = find_file("Banks_lag_values.xlsx")
-    book = pd.ExcelFile(path)
-    result = {}
-    for sheet in book.sheet_names:
-        frame = pd.read_excel(book, sheet_name=sheet)
-        if "Date" in frame.columns:
-            frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
-            frame = frame.dropna(subset=["Date"]).sort_values("Date")
-        result[sheet] = frame
-    return result
-
-def matrix_sheet(path, sheet, header_row):
-    raw = pd.read_excel(path, sheet_name=sheet, header=None)
-    headers = raw.iloc[header_row].tolist()
-    frame = raw.iloc[header_row + 1:].copy()
-    frame.columns = headers
-    return frame
-
-@st.cache_data(show_spinner=False)
-def bank_data():
-    path = find_file("bank_fundamentals.xlsx", "BOB, Union, CBI, UCO Bank Bloomberg Data(1).xlsx")
-    bob = pd.read_excel(path, sheet_name="BOB Data")
-    cbi = pd.read_excel(path, sheet_name="CBI Data")
-    frames = []
-    for frame, bank in [(bob, "Bank of Baroda"), (cbi, "Central Bank of India")]:
-        temp = frame.copy()
-        temp["Bank"] = bank
-        frames.append(temp)
-
-    # Union Bank: metadata/header occupy the first three rows.
-    u = matrix_sheet(path, "Union Bank Data", 2)
-    if "Variable" in u.columns:
-        u = u[u["Variable"].notna()].copy()
-        year_cols = [c for c in u.columns if isinstance(c, str) and c.startswith("FY")]
-        id_cols = [c for c in ["Code", "Variable", "Unit"] if c in u.columns]
-        melted = u[id_cols + year_cols].melt(id_vars=id_cols, var_name="Fiscal Year", value_name="Value")
-        wide = melted.pivot_table(index="Fiscal Year", columns="Variable", values="Value", aggfunc="first").reset_index()
-        wide.columns.name = None
-        wide["Bank"] = "Union Bank of India"
-        wide = wide.rename(columns={
-            "Total assets":"Total Assets (₹ Cr)", "Total deposits":"Total Deposits (₹ Cr)",
-            "Gross loans / advances":"Gross Advances (₹ Cr)", "Net income":"Net Profit (₹ Cr)",
-            "Return on assets (ROA)":"ROA (%)", "Return on equity (ROE)":"ROE (%)",
-            "Net interest margin (NIM)":"NIM (%)", "Cost-to-income ratio":"Cost-to-Income (%)",
-            "Gross NPA ratio":"GNPA (%)", "Net NPA ratio":"NNPA (%)",
-            "Capital adequacy ratio / CRAR":"CRAR (%)", "CET1 ratio":"CET1 (%)",
-            "Loan-to-deposit ratio":"Loan-to-Deposit (%)", "Liquidity coverage ratio":"LCR (%)",
-            "Market capitalization":"Market Cap (₹ Cr)"
-        })
-        frames.append(wide)
-
-    # UCO Bank: introductory notes occupy rows 1-8; row 9 is the table header.
-    uco = matrix_sheet(path, "UCO Data", 8)
-    variable_col = next((c for c in uco.columns if str(c).strip().lower() == "variable"), None)
-    if variable_col is not None:
-        uco = uco[uco[variable_col].notna()].copy()
-        years = [c for c in uco.columns if isinstance(c, str) and c.startswith("FY")]
-        melted = uco[[variable_col] + years].melt(id_vars=variable_col, var_name="Fiscal Year", value_name="Value")
-        wide = melted.pivot_table(index="Fiscal Year", columns=variable_col, values="Value", aggfunc="first").reset_index()
-        wide.columns.name = None
-        wide["Bank"] = "UCO Bank"
-        wide = wide.rename(columns={
-            "Total Assets":"Total Assets (₹ Cr)", "Total Deposits":"Total Deposits (₹ Cr)",
-            "Gross Advances":"Gross Advances (₹ Cr)", "Net Profit":"Net Profit (₹ Cr)",
-            "ROA":"ROA (%)", "ROE":"ROE (%)", "NIM":"NIM (%)",
-            "Gross NPA":"GNPA (%)", "Net NPA":"NNPA (%)", "CRAR":"CRAR (%)"
-        })
-        frames.append(wide)
-
-    result = pd.concat(frames, ignore_index=True, sort=False)
-    if "Fiscal Year" in result:
-        result["Fiscal Year"] = result["Fiscal Year"].astype(str)
-    return result
-
-st.sidebar.title("📊 Analytics Navigation")
-page = st.sidebar.radio(
-    "Go to",
-    ["Overview", "Markets & Macro", "Bank Lag Analysis", "Bank Fundamentals", "Model Lab", "Data & Sources"]
-)
-st.sidebar.caption("Indian banking, equity and macroeconomic analytics")
-
-try:
-    mkt = market_data()
-    lags = lag_data()
-    banks = bank_data()
-except Exception as exc:
-    st.error(f"Data loading error: {exc}")
-    st.info("Check that the three Excel workbooks are in the repository's data/ folder, alongside this app.py file.")
+missing = [m for m in ("numpy", "pandas", "plotly", "yfinance") if importlib.util.find_spec(m) is None]
+if missing:
+    st.error(f"Missing packages: {', '.join(missing)}. Add requirements.txt to your GitHub "
+             "repository (same folder as app.py, or the repository root), then reboot the app.")
     st.stop()
 
-if page == "Overview":
-    st.title("Indian Banking & Markets Analytics")
-    st.write("Explore market prices, macroeconomic indicators, bank lag structures and annual bank fundamentals from the supplied Excel workbooks.")
-    c1,c2,c3,c4 = st.columns(4)
-    c1.metric("Market observations", f"{len(mkt):,}")
-    c2.metric("Market series", str(max(0, len(mkt.columns)-1)))
-    c3.metric("Lag datasets", str(len(lags)))
-    c4.metric("Bank-year records", f"{len(banks):,}")
-    left,right = st.columns(2)
-    with left:
-        st.subheader("Markets & macro")
-        st.markdown("- Asian Paints, HDFC Bank, SBI, Sun Pharma, Voltas and NIFTY 50\n- Crude oil, USD/INR, RBI repo rate and CPI\n- Time series, rebased performance and correlations")
-        st.subheader("Bank lag analysis")
-        st.markdown("- One-year and five-year samples\n- Four public-sector banks\n- Observed values, lag 1 and lag 2")
-    with right:
-        st.subheader("Bank fundamentals")
-        st.markdown("- Bank of Baroda, Union Bank, Central Bank of India and UCO Bank\n- Annual profitability, asset quality, capital and liquidity indicators where available")
-        st.subheader("Model lab")
-        st.markdown("- Exploratory regression and classification\n- Holdout evaluation and feature importance")
-    st.info("Missing source values remain missing; they are not converted to zero.")
-    st.subheader("Latest market observations")
-    st.dataframe(mkt.tail(10), use_container_width=True, hide_index=True)
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import yfinance as yf
+from plotly.subplots import make_subplots
 
-elif page == "Markets & Macro":
-    st.title("Markets & Macroeconomic Indicators")
-    cols = [c for c in mkt.columns if c != "Date"]
-    chosen = st.sidebar.multiselect("Select series", cols, default=cols)
-    min_date, max_date = mkt.Date.min().date(), mkt.Date.max().date()
-    dates = st.date_input("Date range", (min_date, max_date), min_value=min_date, max_value=max_date)
-    view = mkt[mkt.Date.between(pd.Timestamp(dates[0]), pd.Timestamp(dates[-1]))] if isinstance(dates, (tuple,list)) and len(dates)==2 else mkt
-    if chosen:
-        t1,t2,t3 = st.tabs(["Time series","Indexed performance","Correlation"])
-        with t1:
-            long = view[["Date"]+chosen].melt("Date",var_name="Series",value_name="Value")
-            st.plotly_chart(px.line(long,x="Date",y="Value",color="Series"),use_container_width=True)
-        with t2:
-            idx = view[["Date"]+chosen].copy()
-            for col in chosen:
-                nonnull = idx[col].dropna()
-                if len(nonnull) and nonnull.iloc[0] != 0:
-                    idx[col] = idx[col] / nonnull.iloc[0] * 100
-            st.plotly_chart(px.line(idx.melt("Date",var_name="Series",value_name="Index"),x="Date",y="Index",color="Series"),use_container_width=True)
-            st.caption("Rebased values start at 100; units are not directly comparable.")
-        with t3:
-            corr = view[chosen].corr()
-            st.plotly_chart(px.imshow(corr,text_auto=".2f",zmin=-1,zmax=1,color_continuous_scale="RdBu"),use_container_width=True)
-            st.dataframe(corr,use_container_width=True)
-        st.download_button("Download filtered CSV",view[["Date"]+chosen].to_csv(index=False).encode(),"market_data.csv","text/csv")
-    else:
-        st.warning("Select at least one series.")
+st.set_page_config(page_title="Bank Trading Desk", page_icon="📈", layout="wide")
 
-elif page == "Bank Lag Analysis":
-    st.title("Bank Lag Analysis")
-    sample_names = list(lags.keys())
-    preferred = ["1yr","5yr"]
-    sample_names = [x for x in preferred if x in sample_names] + [x for x in sample_names if x not in preferred]
-    sample = st.radio("Sample window",sample_names,horizontal=True,format_func=lambda x: "1 year" if x=="1yr" else ("5 years" if x=="5yr" else x))
-    df = lags[sample]
-    bank_map = {"BANKBARODA.NS":"Bank of Baroda","CENTRALBK.NS":"Central Bank of India","UCOBANK.NS":"UCO Bank","UNIONBANK.NS":"Union Bank"}
-    selection = st.multiselect("Banks",list(bank_map.values()),default=list(bank_map.values()))
-    measure = st.selectbox("Series",["Observed value","Lag 1","Lag 2"])
-    suffix = {"Observed value":"","Lag 1":"_lag1","Lag 2":"_lag2"}[measure]
-    mapping = {code:name for code,name in bank_map.items() if name in selection and code+suffix in df.columns}
-    if mapping:
-        view = df[["Date"]+[code+suffix for code in mapping]].rename(columns={code+suffix:name for code,name in mapping.items()})
-        st.caption("Lag columns are used as supplied in the workbook. They refer to previous observed rows.")
-        st.plotly_chart(px.line(view,x="Date",y=list(mapping.values())),use_container_width=True)
-        bank = st.selectbox("Bank for lag scatter",selection)
-        code = next(k for k,v in bank_map.items() if v==bank)
-        lag_choice = st.selectbox("Compare current value with",["Lag 1","Lag 2"])
-        lag_col = code + ("_lag1" if lag_choice=="Lag 1" else "_lag2")
-        if code in df and lag_col in df:
-            st.plotly_chart(px.scatter(df,x=lag_col,y=code,trendline="ols",title=f"{bank}: current vs {lag_choice}"),use_container_width=True)
-        st.dataframe(view,use_container_width=True,hide_index=True)
-        st.download_button("Download lag data",view.to_csv(index=False).encode(),f"bank_lags_{sample}.csv","text/csv")
-    else:
-        st.warning("No selected bank columns were found in this worksheet.")
+BANKS = {"Bank of Baroda": "BANKBARODA.NS", "Union Bank": "UNIONBANK.NS",
+         "Central Bank": "CENTRALBK.NS", "UCO Bank": "UCOBANK.NS"}
+STOCKS = {**BANKS, "SBI": "SBIN.NS", "Sun Pharma": "SUNPHARMA.NS"}
+NIFTY = "^NSEI"
+UP, DOWN = "#0f9d76", "#d64550"
 
-elif page == "Bank Fundamentals":
-    st.title("Bank Fundamentals")
-    st.caption("The four source sheets have different layouts and disclosure coverage. Blank values remain blank.")
-    available_banks = sorted(banks.Bank.dropna().unique())
-    selection = st.multiselect("Banks",available_banks,default=available_banks)
-    numeric_cols = banks.select_dtypes(include="number").columns.tolist()
-    preferred = ["ROA (%)","ROE (%)","NIM (%)","Net Profit (₹ Cr)","Total Assets (₹ Cr)","GNPA (%)","NNPA (%)","CRAR (%)"]
-    usable = [c for c in preferred if c in numeric_cols and banks[c].notna().any()]
-    usable += [c for c in numeric_cols if c not in usable and banks[c].notna().any()]
-    if usable and selection:
-        metric = st.selectbox("Metric",usable)
-        view = banks[banks.Bank.isin(selection)].copy()
-        view[metric] = pd.to_numeric(view[metric],errors="coerce")
-        plot = view.dropna(subset=[metric])
-        if not plot.empty and "Fiscal Year" in plot:
-            st.plotly_chart(px.line(plot,x="Fiscal Year",y=metric,color="Bank",markers=True),use_container_width=True)
-        else:
-            st.info("This metric has no plotted annual observations for the selected banks.")
-        st.dataframe(view,use_container_width=True,hide_index=True)
-        st.download_button("Download fundamentals CSV",view.to_csv(index=False).encode(),"bank_fundamentals.csv","text/csv")
-    else:
-        st.warning("No numeric fundamentals are available for this selection.")
 
-elif page == "Model Lab":
-    st.title("Exploratory Model Lab")
-    st.warning("These are exploratory statistical models, not investment recommendations or causal conclusions.")
-    dataset = st.selectbox("Dataset",["Market data","Bank lag data","Bank fundamentals"])
-    if dataset == "Market data":
-        frame = mkt.copy()
-        nums = frame.select_dtypes(include="number").columns.tolist()
-        default_target = "NIFTY50" if "NIFTY50" in nums else nums[0]
-        target = st.selectbox("Target",nums,index=nums.index(default_target))
-        predictors = [c for c in nums if c != target]
-    elif dataset == "Bank lag data":
-        key = st.selectbox("Lag sample",list(lags.keys()))
-        frame = lags[key].copy()
-        nums = frame.select_dtypes(include="number").columns.tolist()
-        target = st.selectbox("Target",nums)
-        predictors = [c for c in nums if c != target]
-    else:
-        frame = banks.copy()
-        nums = [c for c in frame.select_dtypes(include="number").columns if frame[c].notna().sum() >= 5]
-        if not nums:
-            st.error("No numeric field has enough observations for this analysis.")
-            st.stop()
-        default_target = "ROA (%)" if "ROA (%)" in nums else nums[0]
-        target = st.selectbox("Target",nums,index=nums.index(default_target))
-        predictors = [c for c in nums if c != target]
-    features = st.multiselect("Predictors",predictors,default=predictors[:min(5,len(predictors))])
-    problem = st.radio("Problem type",["Regression","Classification (above/below median)"],horizontal=True)
-    if features:
-        sample = frame[features+[target]].replace([np.inf,-np.inf],np.nan).dropna()
-        st.write(f"Complete-case rows: **{len(sample)}**")
-        if len(sample) < 12:
-            st.warning("Very small sample. Results may be unstable.")
-        if len(sample) >= 8:
-            X = sample[features]
-            if problem == "Regression":
-                y = sample[target]
-                X_train,X_test,y_train,y_test = train_test_split(X,y,test_size=0.2,random_state=42)
-                model = RandomForestRegressor(n_estimators=250,random_state=42,min_samples_leaf=2)
-                model.fit(X_train,y_train)
-                pred = model.predict(X_test)
-                a,b,c = st.columns(3)
-                a.metric("Test R²",f"{r2_score(y_test,pred):.3f}")
-                b.metric("MAE",f"{mean_absolute_error(y_test,pred):.4g}")
-                c.metric("RMSE",f"{mean_squared_error(y_test,pred)**0.5:.4g}")
-                imp = pd.DataFrame({"Feature":features,"Importance":model.feature_importances_}).sort_values("Importance",ascending=False)
-                st.plotly_chart(px.bar(imp,x="Importance",y="Feature",orientation="h"),use_container_width=True)
-                st.plotly_chart(px.scatter(x=y_test,y=pred,labels={"x":"Actual","y":"Predicted"},title="Holdout actual vs predicted"),use_container_width=True)
+@st.cache_data(ttl=30, show_spinner=False)
+def history(symbol, period, interval):
+    try:
+        return yf.Ticker(symbol).history(period=period, interval=interval).dropna(subset=["Close"])
+    except Exception:
+        return pd.DataFrame()
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def profile(symbol):
+    try:
+        return yf.Ticker(symbol).info or {}
+    except Exception:
+        return {}
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def news(symbol):
+    try:
+        items = []
+        for raw in (yf.Ticker(symbol).news or [])[:6]:
+            c = raw.get("content") or raw
+            link = (c.get("canonicalUrl") or {}).get("url") or c.get("link")
+            if c.get("title") and link:
+                items.append((c["title"], link))
+        return items
+    except Exception:
+        return []
+
+
+def quote(symbol):
+    d = history(symbol, "5d", "1d")
+    if len(d) < 2:
+        return None
+    last, prev = d["Close"].iloc[-1], d["Close"].iloc[-2]
+    return last, (last / prev - 1) * 100
+
+
+def rsi(close, n=14):
+    delta = close.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
+    loss = -delta.clip(upper=0).ewm(alpha=1 / n, adjust=False).mean()
+    return 100 - 100 / (1 + gain / loss)
+
+
+def table(cols, rows):
+    st.dataframe(pd.DataFrame(rows, columns=cols), hide_index=True)
+
+
+def bars(title, labels, series):
+    st.markdown(f"**{title}**")
+    st.bar_chart(pd.DataFrame(series, index=labels), stack=False, horizontal=True)
+
+
+# ---------- Sidebar ----------
+st.sidebar.title("📈 Bank Trading Desk")
+extra = st.sidebar.text_input("Add NSE symbols (comma separated)", placeholder="HDFCBANK, ICICIBANK")
+for s in [x.strip().upper() for x in extra.split(",") if x.strip()]:
+    STOCKS[s] = s if s.endswith(".NS") else f"{s}.NS"
+name = st.sidebar.selectbox("Stock", list(STOCKS))
+symbol = STOCKS[name]
+refresh = st.sidebar.select_slider("Refresh every (seconds)", [30, 60, 120, 300], value=60)
+rf = st.sidebar.number_input("Risk-free rate (% a year)", 0.0, 15.0, 6.5, 0.25) / 100
+st.sidebar.caption("Prices come from Yahoo Finance and may be delayed. For education, not investment advice.")
+
+
+# ---------- Live ticker and candlestick ----------
+@st.fragment(run_every=refresh)
+def live_market():
+    for row in range(0, len(STOCKS), 4):
+        cols = st.columns(4)
+        for col, (label, sym) in zip(cols, list(STOCKS.items())[row:row + 4]):
+            q = quote(sym)
+            if q:
+                col.metric(label, f"₹{q[0]:,.2f}", f"{q[1]:+.2f}%")
             else:
-                y = (sample[target] > sample[target].median()).astype(int)
-                if y.nunique() < 2 or y.value_counts().min() < 2:
-                    st.error("Not enough observations in both target classes for a stratified split.")
-                else:
-                    X_train,X_test,y_train,y_test = train_test_split(X,y,test_size=0.2,random_state=42,stratify=y)
-                    model = make_pipeline(StandardScaler(),LogisticRegression(max_iter=2000))
-                    model.fit(X_train,y_train)
-                    pred = model.predict(X_test)
-                    st.metric("Holdout accuracy",f"{accuracy_score(y_test,pred):.3f}")
-                    st.metric("Holdout ROC-AUC",f"{roc_auc_score(y_test,model.predict_proba(X_test)[:,1]):.3f}")
-                    coef = pd.DataFrame({"Feature":features,"Coefficient":model[-1].coef_[0]})
-                    st.dataframe(coef,use_container_width=True,hide_index=True)
-            st.caption("Random splits are not time-ordered validation. Feature importance and coefficients are associations, not causal effects.")
-    else:
-        st.info("Select at least one predictor.")
+                col.metric(label, "No data")
 
-else:
-    st.title("Data & Sources")
-    sources = {
-        "Market workbook":mkt,
-        "Bank lag workbook — 1 year":lags.get("1yr",pd.DataFrame()),
-        "Bank lag workbook — 5 years":lags.get("5yr",pd.DataFrame()),
-        "Bank fundamentals — harmonised":banks
-    }
-    for name,frame in sources.items():
-        with st.expander(name):
-            a,b,c = st.columns(3)
-            a.metric("Rows",len(frame))
-            b.metric("Columns",len(frame.columns))
-            c.metric("Missing cells",int(frame.isna().sum().sum()))
-            report = pd.DataFrame({"Data type":frame.dtypes.astype(str),"Missing":frame.isna().sum(),"Missing %":(frame.isna().mean()*100).round(1)})
-            st.dataframe(report,use_container_width=True)
-    st.markdown("""
-    **Source and interpretation notes**
-    - Market data is read from `data_used.xlsx`.
-    - Lag data is read from the `1yr` and `5yr` tabs of `Banks_lag_values.xlsx`.
-    - Bank fundamentals are read from the four bank tabs of the Bloomberg/annual-report workbook.
-    - Union Bank and UCO Bank are reshaped from variable-by-year tables; Bank of Baroda and Central Bank of India are read from annual-record tables.
-    - Missing source values are never silently replaced with zero.
-    - Different bank disclosures may use different definitions, periods and coverage; review source notes before cross-bank comparisons.
-    """)
+    st.subheader(f"{name} candlestick")
+    windows = {"Today, 1 min": ("1d", "1m"), "5 days, 5 min": ("5d", "5m"),
+               "1 month": ("1mo", "1d"), "1 year": ("1y", "1d"), "5 years": ("5y", "1wk")}
+    choice = st.radio("Window", list(windows), index=1, horizontal=True)
+    d = history(symbol, *windows[choice])
+    if d.empty:
+        st.info("No price data received. Check the symbol or wait for the next refresh.")
+        return
+    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.62, 0.18, 0.2],
+                        vertical_spacing=0.03)
+    fig.add_trace(go.Candlestick(x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close,
+                                 name="Price", increasing_line_color=UP, decreasing_line_color=DOWN), 1, 1)
+    for n in (20, 50):
+        fig.add_trace(go.Scatter(x=d.index, y=d.Close.rolling(n).mean(), name=f"SMA {n}"), 1, 1)
+    colors = np.where(d.Close >= d.Open, UP, DOWN)
+    fig.add_trace(go.Bar(x=d.index, y=d.Volume, marker_color=colors, name="Volume"), 2, 1)
+    fig.add_trace(go.Scatter(x=d.index, y=rsi(d.Close), name="RSI 14"), 3, 1)
+    for level in (30, 70):
+        fig.add_hline(y=level, line_dash="dot", line_color="gray", row=3, col=1)
+    breaks = [dict(bounds=["sat", "mon"])]
+    if windows[choice][1] in ("1m", "5m"):
+        breaks.append(dict(bounds=[15.5, 9.25], pattern="hour"))
+    if windows[choice][1] != "1wk":
+        fig.update_xaxes(rangebreaks=breaks)
+    fig.update_layout(height=680, xaxis_rangeslider_visible=False, margin=dict(l=0, r=0, t=10, b=0),
+                      legend=dict(orientation="h"))
+    st.plotly_chart(fig)
+    st.caption(f"Latest candle: {d.index[-1]:%d %b %Y, %H:%M}")
+
+
+st.title("Indian Banking and Markets")
+market, analysis, trade, portfolio, research = st.tabs(
+    ["Live market", "Stock analysis", "Paper trading", "Portfolio", "Research results"])
+
+with market:
+    live_market()
+
+# ---------- Quantitative and qualitative analysis ----------
+with analysis:
+    d = history(symbol, "1y", "1d")
+    if len(d) < 60:
+        st.info("Not enough price history to analyse this stock.")
+    else:
+        close = d.Close
+        ret = close.pct_change().dropna()
+        total = (close.iloc[-1] / close.iloc[0] - 1) * 100
+        vol = ret.std() * np.sqrt(252)
+        sharpe = (ret.mean() * 252 - rf) / vol
+        drawdown = (close / close.cummax() - 1).min() * 100
+        var95 = -np.percentile(ret, 5) * 100
+        index = history(NIFTY, "1y", "1d")
+        beta = np.nan
+        if not index.empty:
+            pair = pd.concat([ret, index.Close.pct_change()], axis=1, join="inner").dropna()
+            beta = pair.cov().iloc[0, 1] / pair.iloc[:, 1].var()
+        sma20, sma50 = close.rolling(20).mean().iloc[-1], close.rolling(50).mean().iloc[-1]
+        strength = rsi(close).iloc[-1]
+
+        st.subheader(f"{name}: quantitative (1 year)")
+        a, b, c = st.columns(3)
+        a.metric("Return", f"{total:.1f}%")
+        b.metric("Volatility", f"{vol * 100:.1f}%")
+        c.metric("Sharpe ratio", f"{sharpe:.2f}")
+        a.metric("Max drawdown", f"{drawdown:.1f}%")
+        b.metric("1-day VaR (95%)", f"{var95:.2f}%")
+        c.metric("Beta vs NIFTY 50", "n/a" if np.isnan(beta) else f"{beta:.2f}")
+
+        info = profile(symbol)
+        pct = lambda v: "n/a" if v is None else f"{v * 100:.1f}%"
+        num = lambda v: "n/a" if v is None else f"{v:.2f}"
+        table(["Fundamental", "Value"], [
+            ["P/E", num(info.get("trailingPE"))], ["P/B", num(info.get("priceToBook"))],
+            ["Return on equity", pct(info.get("returnOnEquity"))],
+            ["Return on assets", pct(info.get("returnOnAssets"))],
+            ["Market cap (₹ crore)", f"{info['marketCap'] / 1e7:,.0f}" if info.get("marketCap") else "n/a"]])
+
+        st.subheader("Qualitative view")
+        st.caption("Written by fixed rules from the numbers above, not by an analyst.")
+        st.markdown(f"""
+- **Trend:** the 20-day average is {'above' if sma20 > sma50 else 'below'} the 50-day average, a {'positive' if sma20 > sma50 else 'weak'} signal.
+- **Momentum:** RSI is {strength:.0f}, which is {'overbought' if strength > 70 else 'oversold' if strength < 30 else 'neutral'}.
+- **Risk:** volatility is {'high' if vol > 0.35 else 'moderate' if vol > 0.2 else 'low'} and the worst fall from a peak was {abs(drawdown):.0f}%.
+- **Reward for risk:** returns {'beat' if sharpe > 0 else 'did not beat'} the risk-free rate over the year.
+""")
+        if info.get("longBusinessSummary"):
+            with st.expander("About the business"):
+                st.write(info["longBusinessSummary"])
+        st.markdown("**Recent news**")
+        headlines = news(symbol)
+        for title, link in headlines:
+            st.markdown(f"- [{title}]({link})")
+        if not headlines:
+            st.write("No headlines available right now.")
+
+# ---------- Paper trading ----------
+with trade:
+    st.subheader("Practise with virtual money")
+    st.session_state.setdefault("cash", 1_000_000.0)
+    st.session_state.setdefault("holdings", {})
+    q = quote(symbol)
+    if q:
+        price = float(q[0])
+        qty = st.number_input(f"Quantity of {name} at about ₹{price:,.2f}", 1, 100000, 10)
+        buy, sell = st.columns(2)
+        held, cost = st.session_state.holdings.get(symbol, (0, 0.0))
+        if buy.button("Buy", type="primary"):
+            if qty * price > st.session_state.cash:
+                st.error("Not enough cash. Reduce the quantity.")
+            else:
+                st.session_state.cash -= qty * price
+                st.session_state.holdings[symbol] = (held + qty, cost + qty * price)
+                st.success(f"Bought {qty} shares of {name}.")
+        if sell.button("Sell"):
+            if qty > held:
+                st.error(f"You hold only {held} shares.")
+            else:
+                st.session_state.cash += qty * price
+                st.session_state.holdings[symbol] = (held - qty, cost * (held - qty) / held)
+                st.success(f"Sold {qty} shares of {name}.")
+    else:
+        st.info("Trading is unavailable until a price loads.")
+    rows = []
+    for sym, (n, cost) in st.session_state.holdings.items():
+        now = quote(sym)
+        if n and now:
+            rows.append([sym, n, round(cost / n, 2), round(now[0], 2), round(n * now[0] - cost, 2)])
+    st.metric("Cash available", f"₹{st.session_state.cash:,.0f}")
+    table(["Symbol", "Shares", "Average price", "Last price", "Profit or loss"], rows)
+    st.caption("Holdings reset when the browser session ends. No real orders are placed.")
+
+# ---------- Live portfolio optimiser ----------
+with portfolio:
+    st.subheader("Build a portfolio from past prices")
+    picks = st.multiselect("Stocks", list(STOCKS), default=list(STOCKS)[:5])
+    years = st.radio("History", ["1y", "5y"], index=1, horizontal=True)
+    series = {p: history(STOCKS[p], years, "1d") for p in picks}
+    series = {p: x.Close for p, x in series.items() if not x.empty}
+    returns = pd.DataFrame(series).pct_change(fill_method=None).dropna()
+    if len(series) < 2 or len(returns) < 60:
+        st.info("Choose at least two stocks with enough shared history.")
+    else:
+        mu, cov = returns.mean().values * 252, returns.cov().values * 252
+        w = np.random.default_rng(42).dirichlet(np.ones(len(series)), 5000)
+        r = w @ mu
+        v = np.sqrt(np.einsum("ij,jk,ik->i", w, cov, w))
+        s = (r - rf) / v
+        best, safest = s.argmax(), v.argmin()
+        table(["Stock", "Max Sharpe weight %", "Min volatility weight %"],
+              [[p, round(w[best, i] * 100, 1), round(w[safest, i] * 100, 1)] for i, p in enumerate(series)])
+        fig = go.Figure(go.Scatter(x=v * 100, y=r * 100, mode="markers", name="Portfolios",
+                                   marker=dict(color=s, colorscale="Viridis", showscale=True, size=4)))
+        fig.add_trace(go.Scatter(x=[v[best] * 100], y=[r[best] * 100], mode="markers", name="Max Sharpe",
+                                 marker=dict(symbol="star", size=18, color=DOWN)))
+        fig.update_layout(xaxis_title="Volatility %", yaxis_title="Annual return %",
+                          legend=dict(orientation="h"))
+        st.plotly_chart(fig)
+        st.caption("Weights are chosen on past data, so this is not a forecast.")
+
+# ---------- Saved results from the three reports ----------
+with research:
+    st.caption("Fixed results from your reports. These do not update with live prices.")
+    with st.expander("Bank ML models", expanded=True):
+        st.write("40 bank-years, leave-one-out cross-validation, Benjamini-Hochberg correction "
+                 "(0 significant indicators).")
+        models = ["Logistic regression", "Decision tree", "Random forest"]
+        table(["Model", "Accuracy %", "Balanced accuracy %", "F1", "ROC-AUC"],
+              [[models[0], 60.0, 60.1, 0.619, 0.649], [models[1], 77.5, 78.0, 0.780, 0.715],
+               [models[2], 65.0, 64.1, 0.696, 0.669]])
+        bars("Model comparison", models, {"Accuracy": [0.600, 0.775, 0.650], "ROC-AUC": [0.649, 0.715, 0.669]})
+        bars("Random forest importance", ["ROA", "ROE", "NNPA", "GNPA", "Net profit"],
+             {"Importance": [0.109, 0.107, 0.104, 0.102, 0.095]})
+        st.warning("Small sample: exploratory only. ROA and ROE show the strongest unadjusted links.")
+    with st.expander("Portfolio, ARDL and trading rules"):
+        st.write("5-year max-Sharpe mix: Bank of Baroda 46.3%, Union Bank 53.7% (Sharpe 0.82). "
+                 "Methods: Markowitz, ADF, ARDL bounds test, SMA 5/20, ARDL forecast rule.")
+        table(["Measure", "1 year", "5 years"],
+              [["Bounds test F", "1.89 (no link)", "2.88 (inconclusive)"],
+               ["Test window: buy-and-hold", "27.0%", "35.0%"],
+               ["Test window: ARDL rule", "10.1%", "16.3%"],
+               ["Full sample: SMA 5/20", "-0.2%", "79.7%"]])
+        bars("Price change by bank", list(BANKS),
+             {"1 year %": [6.4, 39.1, -8.1, -18.5], "5 years %": [340.2, 484.7, 63.7, 90.9]})
+        st.warning("No trading rule beat buy-and-hold on return. The 1-year optimum (100% Union) is unstable.")
+    with st.expander("Five-stock portfolio"):
+        cols = ["Portfolio", "Return %", "Volatility %", "Sharpe"]
+        saved = {"5 years": [["Equal weight", 9.1, 15.2, 0.22], ["Min variance", 11.5, 14.1, 0.41],
+                             ["Max Sharpe", 21.7, 16.7, 0.95], ["Risk parity", 9.9, 14.6, 0.28],
+                             ["NIFTY 50", 8.9, 13.8, 0.23]],
+                 "1 year": [["Equal weight", 1.1, 17.5, -0.24], ["Min variance", 9.6, 15.8, 0.27],
+                            ["Max Sharpe", 21.5, 18.3, 0.89], ["Risk parity", 3.6, 16.6, -0.10],
+                            ["NIFTY 50", -0.3, 14.9, -0.38]]}
+        for window, rows in saved.items():
+            st.markdown(f"**{window}**")
+            table(cols, rows)
+        st.info("Sun Pharma and SBI gave the best return for risk. "
+                "Methods also included VaR, drawdown, efficient frontier, ADF, ARDL and diagnostics.")
