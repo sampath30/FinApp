@@ -184,7 +184,8 @@ def market_metrics():
 
 
 if page == PAGES[0]:
-    st.title("FINAPP")
+    st.title("Overview")
+    st.caption("Your dashboard for Indian equities, market indicators and research.")
     st.write("FINAPP helps you track Indian bank stocks and the wider market in one place. See live prices "
              "and candlestick charts, study each stock's risk and fundamentals, practise trading with "
              "virtual money, build portfolios and review research results on bank returns.")
@@ -203,6 +204,8 @@ elif page == PAGES[1]:
     live_market()
 
 elif page == PAGES[2]:
+    st.title("Stock Analysis")
+    st.caption(f"Quantitative performance, risk metrics and fundamentals for {name}.")
     d = history(symbol, "1y", "1d")
     if len(d) < 60:
         st.info("Not enough price history to analyse this stock.")
@@ -222,7 +225,8 @@ elif page == PAGES[2]:
         sma20, sma50 = close.rolling(20).mean().iloc[-1], close.rolling(50).mean().iloc[-1]
         strength = rsi(close).iloc[-1]
 
-        st.subheader(f"{name}: quantitative (1 year)")
+        st.subheader("Performance & Risk Metrics")
+        st.caption(f"{name} — one-year quantitative analysis")
         a, b, c = st.columns(3)
         a.metric("Return", f"{total:.1f}%")
         b.metric("Volatility", f"{vol * 100:.1f}%")
@@ -231,6 +235,7 @@ elif page == PAGES[2]:
         b.metric("1-day VaR (95%)", f"{var95:.2f}%")
         c.metric("Beta vs NIFTY 50", "n/a" if np.isnan(beta) else f"{beta:.2f}")
 
+        st.subheader("Fundamental Data")
         info = profile(symbol)
         pct = lambda v: "n/a" if v is None else f"{v * 100:.1f}%"
         num = lambda v: "n/a" if v is None else f"{v:.2f}"
@@ -240,7 +245,7 @@ elif page == PAGES[2]:
             ["Return on assets", pct(info.get("returnOnAssets"))],
             ["Market cap (₹ crore)", f"{info['marketCap'] / 1e7:,.0f}" if info.get("marketCap") else "n/a"]])
 
-        st.subheader("Qualitative view")
+        st.subheader("Qualitative Insights")
         st.caption("Written by fixed rules from the numbers above, not by an analyst.")
         st.markdown(f"""
 - **Trend:** the 20-day average is {'above' if sma20 > sma50 else 'below'} the 50-day average, a {'positive' if sma20 > sma50 else 'weak'} signal.
@@ -251,7 +256,7 @@ elif page == PAGES[2]:
         if info.get("longBusinessSummary"):
             with st.expander("About the business"):
                 st.write(info["longBusinessSummary"])
-        st.markdown("**Recent news**")
+        st.subheader("Recent Stock News")
         headlines = news(symbol)
         for title, link in headlines:
             st.markdown(f"- [{title}]({link})")
@@ -259,7 +264,9 @@ elif page == PAGES[2]:
             st.write("No headlines available right now.")
 
 elif page == PAGES[3]:
-    st.subheader("Practise with virtual money")
+    st.title("Paper Trading")
+    st.caption("Practise buying and selling shares with virtual money. No real orders are placed.")
+    st.subheader("Order Entry")
     st.session_state.setdefault("cash", 1_000_000.0)
     st.session_state.setdefault("holdings", {})
     q = quote(symbol)
@@ -284,6 +291,7 @@ elif page == PAGES[3]:
                 st.success(f"Sold {qty} shares of {name}.")
     else:
         st.info("Trading is unavailable until a price loads.")
+    st.subheader("Portfolio Holdings")
     rows = []
     for sym, (n, cost) in st.session_state.holdings.items():
         now = quote(sym)
@@ -294,7 +302,9 @@ elif page == PAGES[3]:
     st.caption("Holdings reset when the browser session ends. No real orders are placed.")
 
 elif page == PAGES[4]:
-    st.subheader("Build a portfolio from past prices")
+    st.title("Portfolio Optimisation")
+    st.caption("Compare portfolio allocations using historical returns, volatility and risk-adjusted performance.")
+    st.subheader("Portfolio Inputs")
     picks = st.multiselect("Stocks", list(STOCKS), default=list(STOCKS)[:5])
     years = st.radio("History", ["1y", "5y"], index=1, horizontal=True)
     series = {p: history(STOCKS[p], years, "1d") for p in picks}
@@ -309,8 +319,10 @@ elif page == PAGES[4]:
         v = np.sqrt(np.einsum("ij,jk,ik->i", w, cov, w))
         s = (r - rf) / v
         best, safest = s.argmax(), v.argmin()
+        st.subheader("Optimal Asset Allocation")
         table(["Stock", "Max Sharpe weight %", "Min volatility weight %"],
               [[p, round(w[best, i] * 100, 1), round(w[safest, i] * 100, 1)] for i, p in enumerate(series)])
+        st.subheader("Efficient Frontier")
         fig = go.Figure(go.Scatter(x=v * 100, y=r * 100, mode="markers", name="Portfolios",
                                    marker=dict(color=s, colorscale="Viridis", showscale=True, size=4)))
         fig.add_trace(go.Scatter(x=[v[best] * 100], y=[r[best] * 100], mode="markers", name="Max Sharpe",
@@ -321,7 +333,9 @@ elif page == PAGES[4]:
         st.caption("Weights are chosen on past data, so this is not a forecast.")
 
 elif page == PAGES[5]:
+    st.title("Research Results")
     st.caption("Fixed results from your reports. These do not update with live prices.")
+    st.subheader("Bank Performance Prediction Models")
     with st.expander("Bank ML models", expanded=True):
         st.write("40 bank-years, leave-one-out cross-validation, Benjamini-Hochberg correction "
                  "(0 significant indicators).")
@@ -333,6 +347,7 @@ elif page == PAGES[5]:
         bars("Random forest importance", ["ROA", "ROE", "NNPA", "GNPA", "Net profit"],
              {"Importance": [0.109, 0.107, 0.104, 0.102, 0.095]})
         st.warning("Small sample: exploratory only. ROA and ROE show the strongest unadjusted links.")
+    st.subheader("Portfolio Optimisation & Trading Strategy")
     with st.expander("Portfolio, ARDL and trading rules"):
         st.write("5-year max-Sharpe mix: Bank of Baroda 46.3%, Union Bank 53.7% (Sharpe 0.82). "
                  "Methods: Markowitz, ADF, ARDL bounds test, SMA 5/20, ARDL forecast rule.")
@@ -344,6 +359,7 @@ elif page == PAGES[5]:
         bars("Price change by bank", list(BANKS),
              {"1 year %": [6.4, 39.1, -8.1, -18.5], "5 years %": [340.2, 484.7, 63.7, 90.9]})
         st.warning("No trading rule beat buy-and-hold on return. The 1-year optimum (100% Union) is unstable.")
+    st.subheader("Five-Stock Portfolio Analysis")
     with st.expander("Five-stock portfolio"):
         cols = ["Portfolio", "Return %", "Volatility %", "Sharpe"]
         saved = {"5 years": [["Equal weight", 9.1, 15.2, 0.22], ["Min variance", 11.5, 14.1, 0.41],
