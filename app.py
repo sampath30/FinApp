@@ -95,6 +95,14 @@ def bars(title, labels, series):
 
 # ---------- Sidebar ----------
 st.sidebar.title("📈 FINAPP")
+PAGES = ["🏠 Home", "🔎 Explore", "💼 Portfolio", "🏆 Compete", "🧠 Coach", "🏦 Bank Lab", "ℹ️ About"]
+page = st.sidebar.radio("Menu", PAGES, label_visibility="collapsed")
+st.sidebar.divider()
+st.markdown("""<style>
+[data-testid="stSidebar"] [role="radiogroup"] label {padding: 8px 14px; border-radius: 12px;}
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {background: #eaf6f0;}
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p {color: #15804f; font-weight: 700;}
+</style>""", unsafe_allow_html=True)
 extra = st.sidebar.text_input("Add NSE symbols (comma separated)", placeholder="HDFCBANK, ICICIBANK")
 for s in [x.strip().upper() for x in extra.split(",") if x.strip()]:
     STOCKS[s] = s if s.endswith(".NS") else f"{s}.NS"
@@ -147,12 +155,6 @@ def live_market():
     st.caption(f"Latest candle: {d.index[-1]:%d %b %Y, %H:%M}")
 
 
-st.title("FINAPP")
-st.write("FINAPP helps you track Indian bank stocks and the wider market in one place. See live prices "
-         "and candlestick charts, study each stock's risk and fundamentals, practise trading with "
-         "virtual money, build portfolios and review research results on bank returns.")
-
-
 @st.fragment(run_every=refresh)
 def market_metrics():
     items = {"NIFTY 50": NIFTY, "Sensex": "^BSESN", "Bank Nifty": "^NSEBANK",
@@ -167,10 +169,27 @@ def market_metrics():
             cols[i % 4].metric(label, "No data")
 
 
-overview, market, analysis, trade, portfolio, research = st.tabs(
-    ["Overview", "Live market", "Stock analysis", "Paper trading", "Portfolio", "Research results"])
+st.session_state.setdefault("cash", 1_000_000.0)
+st.session_state.setdefault("holdings", {})
 
-with overview:
+
+def account():
+    rows, value = [], st.session_state.cash
+    for sym, (n, cost) in st.session_state.holdings.items():
+        now = quote(sym)
+        if n:
+            price = now[0] if now else cost / n
+            value += n * price
+            rows.append([sym, n, round(cost / n, 2), round(price, 2), round(n * price - cost, 2)])
+    return rows, value
+
+
+st.title("FINAPP")
+
+if page == PAGES[0]:
+    st.write("FINAPP helps you track Indian bank stocks and the wider market in one place. See live prices "
+             "and candlestick charts, study each stock's risk and fundamentals, practise trading with "
+             "virtual money, build portfolios and review research results on bank returns.")
     st.subheader("Market metrics")
     market_metrics()
     st.caption("Change is against the previous close. Prices may be delayed.")
@@ -181,104 +200,105 @@ with overview:
     if not headlines:
         st.info("News could not be loaded. Refresh the page in a few minutes.")
 
-with market:
-    live_market()
+elif page == PAGES[1]:
+    market, analysis, trade = st.tabs(["Live market", "Stock analysis", "Paper trading"])
+    with market:
+        live_market()
+    with analysis:
+        d = history(symbol, "1y", "1d")
+        if len(d) < 60:
+            st.info("Not enough price history to analyse this stock.")
+        else:
+            close = d.Close
+            ret = close.pct_change().dropna()
+            total = (close.iloc[-1] / close.iloc[0] - 1) * 100
+            vol = ret.std() * np.sqrt(252)
+            sharpe = (ret.mean() * 252 - rf) / vol
+            drawdown = (close / close.cummax() - 1).min() * 100
+            var95 = -np.percentile(ret, 5) * 100
+            index = history(NIFTY, "1y", "1d")
+            beta = np.nan
+            if not index.empty:
+                pair = pd.concat([ret, index.Close.pct_change()], axis=1, join="inner").dropna()
+                beta = pair.cov().iloc[0, 1] / pair.iloc[:, 1].var()
+            sma20, sma50 = close.rolling(20).mean().iloc[-1], close.rolling(50).mean().iloc[-1]
+            strength = rsi(close).iloc[-1]
 
-# ---------- Quantitative and qualitative analysis ----------
-with analysis:
-    d = history(symbol, "1y", "1d")
-    if len(d) < 60:
-        st.info("Not enough price history to analyse this stock.")
-    else:
-        close = d.Close
-        ret = close.pct_change().dropna()
-        total = (close.iloc[-1] / close.iloc[0] - 1) * 100
-        vol = ret.std() * np.sqrt(252)
-        sharpe = (ret.mean() * 252 - rf) / vol
-        drawdown = (close / close.cummax() - 1).min() * 100
-        var95 = -np.percentile(ret, 5) * 100
-        index = history(NIFTY, "1y", "1d")
-        beta = np.nan
-        if not index.empty:
-            pair = pd.concat([ret, index.Close.pct_change()], axis=1, join="inner").dropna()
-            beta = pair.cov().iloc[0, 1] / pair.iloc[:, 1].var()
-        sma20, sma50 = close.rolling(20).mean().iloc[-1], close.rolling(50).mean().iloc[-1]
-        strength = rsi(close).iloc[-1]
+            st.subheader(f"{name}: quantitative (1 year)")
+            a, b, c = st.columns(3)
+            a.metric("Return", f"{total:.1f}%")
+            b.metric("Volatility", f"{vol * 100:.1f}%")
+            c.metric("Sharpe ratio", f"{sharpe:.2f}")
+            a.metric("Max drawdown", f"{drawdown:.1f}%")
+            b.metric("1-day VaR (95%)", f"{var95:.2f}%")
+            c.metric("Beta vs NIFTY 50", "n/a" if np.isnan(beta) else f"{beta:.2f}")
 
-        st.subheader(f"{name}: quantitative (1 year)")
-        a, b, c = st.columns(3)
-        a.metric("Return", f"{total:.1f}%")
-        b.metric("Volatility", f"{vol * 100:.1f}%")
-        c.metric("Sharpe ratio", f"{sharpe:.2f}")
-        a.metric("Max drawdown", f"{drawdown:.1f}%")
-        b.metric("1-day VaR (95%)", f"{var95:.2f}%")
-        c.metric("Beta vs NIFTY 50", "n/a" if np.isnan(beta) else f"{beta:.2f}")
+            info = profile(symbol)
+            pct = lambda v: "n/a" if v is None else f"{v * 100:.1f}%"
+            num = lambda v: "n/a" if v is None else f"{v:.2f}"
+            table(["Fundamental", "Value"], [
+                ["P/E", num(info.get("trailingPE"))], ["P/B", num(info.get("priceToBook"))],
+                ["Return on equity", pct(info.get("returnOnEquity"))],
+                ["Return on assets", pct(info.get("returnOnAssets"))],
+                ["Market cap (₹ crore)", f"{info['marketCap'] / 1e7:,.0f}" if info.get("marketCap") else "n/a"]])
 
-        info = profile(symbol)
-        pct = lambda v: "n/a" if v is None else f"{v * 100:.1f}%"
-        num = lambda v: "n/a" if v is None else f"{v:.2f}"
-        table(["Fundamental", "Value"], [
-            ["P/E", num(info.get("trailingPE"))], ["P/B", num(info.get("priceToBook"))],
-            ["Return on equity", pct(info.get("returnOnEquity"))],
-            ["Return on assets", pct(info.get("returnOnAssets"))],
-            ["Market cap (₹ crore)", f"{info['marketCap'] / 1e7:,.0f}" if info.get("marketCap") else "n/a"]])
+            st.subheader("Qualitative view")
+            st.caption("Written by fixed rules from the numbers above, not by an analyst.")
+            st.markdown(f"""
+    - **Trend:** the 20-day average is {'above' if sma20 > sma50 else 'below'} the 50-day average, a {'positive' if sma20 > sma50 else 'weak'} signal.
+    - **Momentum:** RSI is {strength:.0f}, which is {'overbought' if strength > 70 else 'oversold' if strength < 30 else 'neutral'}.
+    - **Risk:** volatility is {'high' if vol > 0.35 else 'moderate' if vol > 0.2 else 'low'} and the worst fall from a peak was {abs(drawdown):.0f}%.
+    - **Reward for risk:** returns {'beat' if sharpe > 0 else 'did not beat'} the risk-free rate over the year.
+    """)
+            if info.get("longBusinessSummary"):
+                with st.expander("About the business"):
+                    st.write(info["longBusinessSummary"])
+            st.markdown("**Recent news**")
+            headlines = news(symbol)
+            for title, link in headlines:
+                st.markdown(f"- [{title}]({link})")
+            if not headlines:
+                st.write("No headlines available right now.")
+    with trade:
+        st.subheader("Practise with virtual money")
+        st.session_state.setdefault("cash", 1_000_000.0)
+        st.session_state.setdefault("holdings", {})
+        q = quote(symbol)
+        if q:
+            price = float(q[0])
+            qty = st.number_input(f"Quantity of {name} at about ₹{price:,.2f}", 1, 100000, 10)
+            buy, sell = st.columns(2)
+            held, cost = st.session_state.holdings.get(symbol, (0, 0.0))
+            if buy.button("Buy", type="primary"):
+                if qty * price > st.session_state.cash:
+                    st.error("Not enough cash. Reduce the quantity.")
+                else:
+                    st.session_state.cash -= qty * price
+                    st.session_state.holdings[symbol] = (held + qty, cost + qty * price)
+                    st.success(f"Bought {qty} shares of {name}.")
+            if sell.button("Sell"):
+                if qty > held:
+                    st.error(f"You hold only {held} shares.")
+                else:
+                    st.session_state.cash += qty * price
+                    st.session_state.holdings[symbol] = (held - qty, cost * (held - qty) / held)
+                    st.success(f"Sold {qty} shares of {name}.")
+        else:
+            st.info("Trading is unavailable until a price loads.")
+        rows = []
+        for sym, (n, cost) in st.session_state.holdings.items():
+            now = quote(sym)
+            if n and now:
+                rows.append([sym, n, round(cost / n, 2), round(now[0], 2), round(n * now[0] - cost, 2)])
+        st.metric("Cash available", f"₹{st.session_state.cash:,.0f}")
+        table(["Symbol", "Shares", "Average price", "Last price", "Profit or loss"], rows)
+        st.caption("Holdings reset when the browser session ends. No real orders are placed.")
 
-        st.subheader("Qualitative view")
-        st.caption("Written by fixed rules from the numbers above, not by an analyst.")
-        st.markdown(f"""
-- **Trend:** the 20-day average is {'above' if sma20 > sma50 else 'below'} the 50-day average, a {'positive' if sma20 > sma50 else 'weak'} signal.
-- **Momentum:** RSI is {strength:.0f}, which is {'overbought' if strength > 70 else 'oversold' if strength < 30 else 'neutral'}.
-- **Risk:** volatility is {'high' if vol > 0.35 else 'moderate' if vol > 0.2 else 'low'} and the worst fall from a peak was {abs(drawdown):.0f}%.
-- **Reward for risk:** returns {'beat' if sharpe > 0 else 'did not beat'} the risk-free rate over the year.
-""")
-        if info.get("longBusinessSummary"):
-            with st.expander("About the business"):
-                st.write(info["longBusinessSummary"])
-        st.markdown("**Recent news**")
-        headlines = news(symbol)
-        for title, link in headlines:
-            st.markdown(f"- [{title}]({link})")
-        if not headlines:
-            st.write("No headlines available right now.")
-
-# ---------- Paper trading ----------
-with trade:
-    st.subheader("Practise with virtual money")
-    st.session_state.setdefault("cash", 1_000_000.0)
-    st.session_state.setdefault("holdings", {})
-    q = quote(symbol)
-    if q:
-        price = float(q[0])
-        qty = st.number_input(f"Quantity of {name} at about ₹{price:,.2f}", 1, 100000, 10)
-        buy, sell = st.columns(2)
-        held, cost = st.session_state.holdings.get(symbol, (0, 0.0))
-        if buy.button("Buy", type="primary"):
-            if qty * price > st.session_state.cash:
-                st.error("Not enough cash. Reduce the quantity.")
-            else:
-                st.session_state.cash -= qty * price
-                st.session_state.holdings[symbol] = (held + qty, cost + qty * price)
-                st.success(f"Bought {qty} shares of {name}.")
-        if sell.button("Sell"):
-            if qty > held:
-                st.error(f"You hold only {held} shares.")
-            else:
-                st.session_state.cash += qty * price
-                st.session_state.holdings[symbol] = (held - qty, cost * (held - qty) / held)
-                st.success(f"Sold {qty} shares of {name}.")
-    else:
-        st.info("Trading is unavailable until a price loads.")
-    rows = []
-    for sym, (n, cost) in st.session_state.holdings.items():
-        now = quote(sym)
-        if n and now:
-            rows.append([sym, n, round(cost / n, 2), round(now[0], 2), round(n * now[0] - cost, 2)])
-    st.metric("Cash available", f"₹{st.session_state.cash:,.0f}")
+elif page == PAGES[2]:
+    st.subheader("My holdings")
+    rows, value = account()
+    st.metric("Account value", f"₹{value:,.0f}")
     table(["Symbol", "Shares", "Average price", "Last price", "Profit or loss"], rows)
-    st.caption("Holdings reset when the browser session ends. No real orders are placed.")
-
-# ---------- Live portfolio optimiser ----------
-with portfolio:
     st.subheader("Build a portfolio from past prices")
     picks = st.multiselect("Stocks", list(STOCKS), default=list(STOCKS)[:5])
     years = st.radio("History", ["1y", "5y"], index=1, horizontal=True)
@@ -305,8 +325,31 @@ with portfolio:
         st.plotly_chart(fig)
         st.caption("Weights are chosen on past data, so this is not a forecast.")
 
-# ---------- Saved results from the three reports ----------
-with research:
+elif page == PAGES[3]:
+    st.subheader("Compete with the market")
+    value = account()[1]
+    mine = (value / 1_000_000 - 1) * 100
+    a, b = st.columns(2)
+    a.metric("Your return this session", f"{mine:+.2f}%")
+    nifty = quote(NIFTY)
+    b.metric("NIFTY 50 today", f"{nifty[1]:+.2f}%" if nifty else "No data")
+    st.caption("Trade in Explore, then check your result here. The two figures cover different periods.")
+
+elif page == PAGES[4]:
+    st.subheader("Coach")
+    rows, value = account()
+    if not rows:
+        st.info("Make a practice trade in Explore to get feedback.")
+    else:
+        sizes = {r[0]: r[1] * r[3] / value * 100 for r in rows}
+        top = max(sizes, key=sizes.get)
+        st.write(f"Your largest holding is {top}, at {sizes[top]:.0f}% of your account. "
+                 f"Cash is {st.session_state.cash / value * 100:.0f}%.")
+        if sizes[top] > 30:
+            st.warning("One stock is over 30% of your account, so its price moves will affect you a lot.")
+    st.caption("Fixed rules for learning, not investment advice.")
+
+elif page == PAGES[5]:
     st.caption("Fixed results from your reports. These do not update with live prices.")
     with st.expander("Bank ML models", expanded=True):
         st.write("40 bank-years, leave-one-out cross-validation, Benjamini-Hochberg correction "
@@ -343,3 +386,9 @@ with research:
             table(cols, rows)
         st.info("Sun Pharma and SBI gave the best return for risk. "
                 "Methods also included VaR, drawdown, efficient frontier, ADF, ARDL and diagnostics.")
+
+else:
+    st.subheader("About")
+    st.write("FINAPP is an educational app for studying Indian bank stocks and practising trades "
+             "with virtual money. Prices come from Yahoo Finance and may be delayed. "
+             "No real orders are placed, and nothing here is investment advice.")
