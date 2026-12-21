@@ -160,18 +160,20 @@ def market_metrics():
     items = {"NIFTY 50": NIFTY, "Sensex": "^BSESN", "Bank Nifty": "^NSEBANK",
              "India VIX": "^INDIAVIX", "USD/INR": "INR=X", "Brent crude (USD)": "BZ=F",
              "Gold (USD)": "GC=F", "US 10-year yield (%)": "^TNX"}
-    cols = st.columns(4)
-    for i, (label, sym) in enumerate(items.items()):
-        q = quote(sym)
-        if q:
-            cols[i % 4].metric(label, f"{q[0]:,.2f}", f"{q[1]:+.2f}%")
-        else:
-            cols[i % 4].metric(label, "No data")
+    labels = list(items)
+    for start in range(0, len(labels), 4):
+        cols = st.columns(4)
+        for col, label in zip(cols, labels[start:start + 4]):
+            with col.container(border=True):
+                q = quote(items[label])
+                if q:
+                    st.metric(label, f"{q[0]:,.2f}", f"{q[1]:+.2f}%")
+                else:
+                    st.metric(label, "No data")
 
-
-st.title("FINAPP")
 
 if page == PAGES[0]:
+    st.title("FINAPP")
     st.write("FINAPP helps you track Indian bank stocks and the wider market in one place. See live prices "
              "and candlestick charts, study each stock's risk and fundamentals, practise trading with "
              "virtual money, build portfolios and review research results on bank returns.")
