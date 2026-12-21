@@ -33,10 +33,26 @@ st.markdown("""
   background: #ffffff !important; border: 1px solid #d8e3eb !important;
   border-radius: 10px !important;
 }
+[data-testid="stSidebar"] [data-baseweb="select"],
 [data-testid="stSidebar"] [data-baseweb="select"] *,
-[data-testid="stSidebar"] [data-baseweb="input"] input,
-[data-testid="stSidebar"] [data-testid="stNumberInput"] input {
-  color: #102a43 !important; -webkit-text-fill-color: #102a43 !important;
+[data-testid="stSidebar"] [data-testid="stSelectbox"] *,
+[data-testid="stSidebar"] [data-baseweb="input"],
+[data-testid="stSidebar"] [data-baseweb="input"] *,
+[data-testid="stSidebar"] [data-testid="stNumberInput"] *,
+[data-testid="stSidebar"] input {
+  color: #102a43 !important;
+  -webkit-text-fill-color: #102a43 !important;
+  opacity: 1 !important;
+}
+[data-testid="stSidebar"] [data-baseweb="select"] svg,
+[data-testid="stSidebar"] [data-testid="stSelectbox"] svg {
+  fill: #102a43 !important;
+  color: #102a43 !important;
+}
+[data-testid="stSidebar"] [data-baseweb="select"] > div,
+[data-testid="stSidebar"] [data-testid="stSelectbox"] [data-baseweb="select"] > div {
+  background: #ffffff !important;
+  min-height: 44px !important;
 }
 [data-testid="stSidebar"] [data-testid="stNumberInput"] button svg { fill: #102a43 !important; }
 [data-testid="stSidebar"] [role="radiogroup"] label { padding: 9px 13px; border-radius: 11px; }
@@ -139,38 +155,65 @@ def rsi(close, n=14):
 
 
 def bank_metrics(symbol, risk_free_rate):
-    """Calculate comparable one-year metrics for a bank stock."""
+    """Return a comparable one-year snapshot for a bank; None if history is insufficient."""
     d = history(symbol, "1y", "1d")
-    if len(d) < 60:
+    if d.empty or "Close" not in d:
         return None
     close = d["Close"].dropna()
+    if len(close) < 2:
+        return None
+
     returns = close.pct_change().dropna()
     if returns.empty:
         return None
+
     annual_vol = returns.std() * np.sqrt(252)
     annual_return = (close.iloc[-1] / close.iloc[0] - 1) * 100
-    sharpe = ((returns.mean() * 252 - risk_free_rate) / annual_vol
-              if annual_vol and np.isfinite(annual_vol) else np.nan)
+    sharpe = np.nan
+    if np.isfinite(annual_vol) and annual_vol > 0:
+        sharpe = (returns.mean() * 252 - risk_free_rate) / annual_vol
+
     max_drawdown = (close / close.cummax() - 1).min() * 100
     var_95 = -np.percentile(returns, 5) * 100
     benchmark = history(NIFTY, "1y", "1d")
     beta = np.nan
-    if not benchmark.empty:
+    if not benchmark.empty and "Close" in benchmark:
         pair = pd.concat(
             [returns.rename("stock"), benchmark["Close"].pct_change().rename("market")],
             axis=1, join="inner"
         ).dropna()
-        if len(pair) > 2 and pair["market"].var() != 0:
+        if len(pair) > 2 and pair["market"].var() > 0:
             beta = pair["stock"].cov(pair["market"]) / pair["market"].var()
+
     momentum = rsi(close).iloc[-1]
     sma20 = close.rolling(20).mean().iloc[-1]
     sma50 = close.rolling(50).mean().iloc[-1]
+    previous_close = close.iloc[-2]
+    latest_close = close.iloc[-1]
+    day_change = ((latest_close / previous_close) - 1) * 100 if previous_close else np.nan
+
     return {
-        "return": annual_return, "volatility": annual_vol * 100,
-        "sharpe": sharpe, "drawdown": max_drawdown,
-        "var95": var_95, "beta": beta, "rsi": momentum,
-        "trend": "Positive" if sma20 > sma50 else "Weak",
+        "price": float(latest_close), "day_change": float(day_change),
+        "return": float(annual_return), "volatility": float(annual_vol * 100),
+        "sharpe": float(sharpe) if np.isfinite(sharpe) else np.nan,
+        "drawdown": float(max_drawdown), "var95": float(var_95),
+        "beta": float(beta) if np.isfinite(beta) else np.nan,
+        "rsi": float(momentum) if np.isfinite(momentum) else np.nan,
+        "trend": "Positive" if pd.notna(sma20) and pd.notna(sma50) and sma20 > sma50 else "Weak",
+        "date": close.index[-1],
     }
+
+
+def bank_snapshot(risk_free_rate):
+    """Build one row per bank in the sidebar dropdown, retaining unavailable rows."""
+    snapshots = []
+    for bank_name, bank_symbol in BANKS.items():
+        metrics = bank_metrics(bank_symbol, risk_free_rate)
+        if metrics is None:
+            snapshots.append({"Bank": bank_name, "NSE Symbol": bank_symbol, "metrics": None})
+        else:
+            snapshots.append({"Bank": bank_name, "NSE Symbol": bank_symbol, "metrics": metrics})
+    return snapshots
 
 
 def table(cols, rows):
@@ -189,7 +232,10 @@ page = st.sidebar.radio("Menu", PAGES, label_visibility="collapsed")
 st.sidebar.divider()
 
 # Five unique bank tickers are shared consistently across all app tabs.
-name = st.sidebar.selectbox("Select bank stock", list(STOCKS), key="selected_bank")
+name = st.sidebar.selectbox(
+    "Select bank stock", list(STOCKS.keys()), key="selected_bank",
+    help="All five banks are displayed in the Live Market and Stock Analysis comparison tables."
+)
 symbol = STOCKS[name]
 refresh = st.sidebar.select_slider("Refresh every (seconds)", [30, 60, 120, 300], value=60)
 rf_percent = st.sidebar.number_input(
@@ -206,24 +252,48 @@ def live_market():
     st.title("Market Data")
     st.caption("FINAPP | Live prices, bank-stock watchlist and technical charts.")
     st.markdown("---")
-    st.subheader("Stock Market Watchlist")
 
-    for row in range(0, len(STOCKS), 4):
-        cols = st.columns(4)
-        for col, (label, sym) in zip(cols, list(STOCKS.items())[row:row + 4]):
-            q = quote(sym)
-            if q:
-                col.metric(label, f"₹{q[0]:,.2f}", f"{q[1]:+.2f}%")
+    st.subheader("All Bank Stocks — Market Watchlist")
+    snapshots = bank_snapshot(rf)
+    card_cols = st.columns(5)
+    for col, item in zip(card_cols, snapshots):
+        with col.container(border=True):
+            metric = item["metrics"]
+            st.caption(item["Bank"])
+            if metric is None:
+                st.metric("Last price", "No data")
+                st.caption(item["NSE Symbol"])
             else:
-                col.metric(label, "No data")
+                st.metric("Last price", f"₹{metric['price']:,.2f}", f"{metric['day_change']:+.2f}%")
+                st.caption(item["NSE Symbol"])
 
+    st.subheader("Bank-wise Market Data & Risk Indicators")
+    st.caption("The table includes every bank in the Select bank stock dropdown. Metrics use the latest available one-year daily history.")
+    rows = []
+    for item in snapshots:
+        m = item["metrics"]
+        if m is None:
+            rows.append([item["Bank"], item["NSE Symbol"], "No data", "No data", "—", "—", "—", "—", "—", "—", "—"])
+        else:
+            rows.append([
+                item["Bank"], item["NSE Symbol"], f"₹{m['price']:,.2f}",
+                f"{m['day_change']:+.2f}%", f"{m['return']:.2f}%",
+                f"{m['volatility']:.2f}%",
+                "n/a" if not np.isfinite(m["sharpe"]) else f"{m['sharpe']:.2f}",
+                f"{m['drawdown']:.2f}%", f"{m['var95']:.2f}%",
+                "n/a" if not np.isfinite(m["beta"]) else f"{m['beta']:.2f}",
+                "n/a" if not np.isfinite(m["rsi"]) else f"{m['rsi']:.1f}",
+            ])
+    table(["Bank", "NSE Symbol", "Last Price", "Day Change", "1Y Return", "Volatility", "Sharpe", "Max Drawdown", "1D VaR 95%", "Beta", "RSI"], rows)
+
+    st.markdown("---")
     st.subheader(f"Technical Chart — {name}")
     windows = {"Today, 1 min": ("1d", "1m"), "5 days, 5 min": ("5d", "5m"),
                "1 month": ("1mo", "1d"), "1 year": ("1y", "1d"), "5 years": ("5y", "1wk")}
-    choice = st.radio("Window", list(windows), index=1, horizontal=True)
+    choice = st.radio("Chart window", list(windows), index=1, horizontal=True)
     d = history(symbol, *windows[choice])
     if d.empty:
-        st.info("No price data received. Check the symbol or wait for the next refresh.")
+        st.info(f"No chart data is currently available for {name} ({symbol}). The bank remains listed above; try another chart window or refresh later.")
         return
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.62, 0.18, 0.2],
                         vertical_spacing=0.03)
@@ -241,15 +311,11 @@ def live_market():
         breaks.append(dict(bounds=[15.5, 9.25], pattern="hour"))
     if windows[choice][1] != "1wk":
         fig.update_xaxes(rangebreaks=breaks)
-    fig.update_layout(
-        height=680, xaxis_rangeslider_visible=False,
-        margin=dict(l=0, r=0, t=10, b=0),
-        legend=dict(orientation="h"),
-        paper_bgcolor="rgba(255,255,255,0)",
-        plot_bgcolor="rgba(255,255,255,0)",
-        font=dict(color="#102a43")
-    )
-    st.plotly_chart(fig)
+    fig.update_layout(height=680, xaxis_rangeslider_visible=False,
+                      margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h"),
+                      paper_bgcolor="rgba(255,255,255,0)", plot_bgcolor="rgba(255,255,255,0)",
+                      font=dict(color="#102a43"))
+    st.plotly_chart(fig, use_container_width=True)
     st.caption(f"Latest candle: {d.index[-1]:%d %b %Y, %H:%M}")
 
 
@@ -310,21 +376,22 @@ elif page == PAGES[2]:
         metrics = bank_metrics(bank_symbol, rf)
         if metrics is not None:
             comparison_rows.append([
-                bank_name, f"{metrics['return']:.2f}%",
-                f"{metrics['volatility']:.2f}%",
+                bank_name, f"₹{metrics['price']:,.2f}", f"{metrics['day_change']:+.2f}%",
+                f"{metrics['return']:.2f}%", f"{metrics['volatility']:.2f}%",
                 "n/a" if not np.isfinite(metrics["sharpe"]) else f"{metrics['sharpe']:.2f}",
-                f"{metrics['drawdown']:.2f}%",
-                f"{metrics['var95']:.2f}%",
+                f"{metrics['drawdown']:.2f}%", f"{metrics['var95']:.2f}%",
                 "n/a" if not np.isfinite(metrics["beta"]) else f"{metrics['beta']:.2f}",
-                f"{metrics['rsi']:.1f}", metrics["trend"]
+                "n/a" if not np.isfinite(metrics["rsi"]) else f"{metrics['rsi']:.1f}", metrics["trend"]
             ])
+        else:
+            comparison_rows.append([bank_name, "No data", "No data", "—", "—", "—", "—", "—", "—", "—", "—"])
         bank_history = history(bank_symbol, "1y", "1d")
         if not bank_history.empty:
             normalized_prices[bank_name] = bank_history["Close"] / bank_history["Close"].dropna().iloc[0] * 100
 
     if comparison_rows:
         table(
-            ["Bank", "Return", "Volatility", "Sharpe", "Max drawdown", "1-day VaR 95%", "Beta", "RSI", "Trend"],
+            ["Bank", "Last Price", "Day Change", "1Y Return", "Volatility", "Sharpe", "Max drawdown", "1-day VaR 95%", "Beta", "RSI", "Trend"],
             comparison_rows
         )
     else:
@@ -346,7 +413,7 @@ elif page == PAGES[2]:
         ret = close.pct_change().dropna()
         total = (close.iloc[-1] / close.iloc[0] - 1) * 100
         vol = ret.std() * np.sqrt(252)
-        sharpe = (ret.mean() * 252 - rf) / vol
+        sharpe = ((ret.mean() * 252 - rf) / vol) if vol > 0 else np.nan
         drawdown = (close / close.cummax() - 1).min() * 100
         var95 = -np.percentile(ret, 5) * 100
         index = history(NIFTY, "1y", "1d")
@@ -362,7 +429,7 @@ elif page == PAGES[2]:
         a, b, c = st.columns(3)
         a.metric("Return", f"{total:.1f}%")
         b.metric("Volatility", f"{vol * 100:.1f}%")
-        c.metric("Sharpe ratio", f"{sharpe:.2f}")
+        c.metric("Sharpe ratio", "n/a" if not np.isfinite(sharpe) else f"{sharpe:.2f}")
         a.metric("Max drawdown", f"{drawdown:.1f}%")
         b.metric("1-day VaR (95%)", f"{var95:.2f}%")
         c.metric("Beta vs NIFTY 50", "n/a" if np.isnan(beta) else f"{beta:.2f}")
