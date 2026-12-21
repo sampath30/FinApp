@@ -554,6 +554,89 @@ elif page == PAGES[4]:
         st.plotly_chart(fig)
         st.caption("Weights are chosen on past data, so this is not a forecast.")
 
+    # Scenario analysis for the bank selected in the global sidebar dropdown.
+    st.divider()
+    st.subheader(f"Scenario Analysis — {name}")
+    st.caption(
+        "Illustrative one-month price scenarios calculated from the selected bank's trailing "
+        "one-year daily returns. These are volatility-based stress scenarios, not price targets or forecasts."
+    )
+    scenario_history = history(symbol, "1y", "1d")
+    if scenario_history.empty or "Close" not in scenario_history:
+        st.info(f"Historical price data is unavailable for {name}; scenario analysis cannot be calculated yet.")
+    else:
+        scenario_close = scenario_history["Close"].dropna()
+        scenario_returns = scenario_close.pct_change().dropna()
+        if len(scenario_returns) < 20:
+            st.info(f"There is not enough daily history for {name} to calculate reliable scenario ranges.")
+        else:
+            current_price = float(scenario_close.iloc[-1])
+            trading_days = 21  # Approximate one trading month.
+            expected_monthly_return = float(scenario_returns.mean() * trading_days)
+            monthly_volatility = float(scenario_returns.std() * np.sqrt(trading_days))
+
+            scenario_rows = []
+            for label, z_score in [
+                ("Severe downside (-2σ)", -2),
+                ("Downside (-1σ)", -1),
+                ("Base case (historical average)", 0),
+                ("Upside (+1σ)", 1),
+                ("Strong upside (+2σ)", 2),
+            ]:
+                scenario_return = expected_monthly_return + z_score * monthly_volatility
+                scenario_price = current_price * (1 + scenario_return)
+                scenario_rows.append({
+                    "Scenario": label,
+                    "Illustrative return (%)": round(scenario_return * 100, 2),
+                    "Implied price (₹)": round(scenario_price, 2),
+                    "Change from current (₹)": round(scenario_price - current_price, 2),
+                })
+
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Selected bank", name)
+            m2.metric("Latest available close", f"₹{current_price:,.2f}")
+            m3.metric("Estimated 1-month volatility", f"{monthly_volatility * 100:.2f}%")
+            table(
+                ["Scenario", "Illustrative return (%)", "Implied price (₹)", "Change from current (₹)"],
+                [[row["Scenario"], row["Illustrative return (%)"], row["Implied price (₹)"],
+                  row["Change from current (₹)"]] for row in scenario_rows]
+            )
+
+            scenario_fig = go.Figure(go.Bar(
+                x=[row["Scenario"] for row in scenario_rows],
+                y=[row["Implied price (₹)"] for row in scenario_rows],
+                marker_color=[DOWN, DOWN, "#627d98", UP, UP],
+                text=[f"₹{row['Implied price (₹)']:,.2f}" for row in scenario_rows],
+                textposition="outside",
+                name="Scenario price",
+            ))
+            scenario_fig.add_hline(y=current_price, line_dash="dash", line_color="#102a43",
+                                   annotation_text=f"Current ₹{current_price:,.2f}")
+            scenario_fig.update_layout(
+                title=f"{name}: illustrative one-month price scenarios",
+                yaxis_title="Implied price (₹)",
+                xaxis_title="Scenario",
+                showlegend=False,
+                paper_bgcolor="rgba(255,255,255,0)",
+                plot_bgcolor="rgba(255,255,255,0)",
+                font=dict(color="#102a43"),
+                margin=dict(t=65, l=15, r=15, b=15),
+            )
+            st.plotly_chart(scenario_fig, use_container_width=True)
+
+            st.markdown("**Custom stress test**")
+            custom_shock = st.slider(
+                f"Apply a hypothetical price shock to {name} (%)",
+                min_value=-30.0, max_value=30.0, value=0.0, step=1.0,
+                help="This is a user-defined what-if shock, not a forecast."
+            )
+            stressed_price = current_price * (1 + custom_shock / 100)
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Hypothetical shock", f"{custom_shock:+.1f}%")
+            c2.metric("Scenario price", f"₹{stressed_price:,.2f}",
+                      f"₹{stressed_price - current_price:+,.2f}")
+            c3.metric("Impact on 100 shares", f"₹{(stressed_price - current_price) * 100:+,.2f}")
+
 elif page == PAGES[5]:
     st.title("Research Results")
     st.caption("Fixed results from your reports. These do not update with live prices.")
