@@ -19,6 +19,36 @@ from plotly.subplots import make_subplots
 
 st.set_page_config(page_title="FINAPP", page_icon="📈", layout="wide")
 
+# ---------- Visual theme ----------
+st.markdown("""
+<style>
+:root { --finapp-green: #0f9d76; --finapp-dark: #102a43; --finapp-muted: #627d98; }
+.stApp { background: linear-gradient(180deg, #f5f9fc 0%, #ffffff 34%, #f7fafc 100%); }
+.block-container { padding-top: 2rem; padding-bottom: 3rem; max-width: 1500px; }
+[data-testid="stSidebar"] { background: linear-gradient(180deg, #102a43 0%, #163f5c 100%); }
+[data-testid="stSidebar"] * { color: #f4f8fb !important; }
+[data-testid="stSidebar"] [role="radiogroup"] label { padding: 9px 13px; border-radius: 11px; }
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) { background: rgba(88, 210, 164, .20); }
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p { color: #8df0c5 !important; font-weight: 700; }
+[data-testid="stMetric"] { background: #ffffff; border: 1px solid #e5edf3; padding: 15px 16px; border-radius: 14px; box-shadow: 0 4px 14px rgba(16,42,67,.045); }
+[data-testid="stMetricLabel"] { color: #627d98; }
+[data-testid="stMetricValue"] { color: #102a43; }
+[data-testid="stVerticalBlockBorderWrapper"] { border-radius: 14px; }
+h1, h2, h3 { color: #102a43; letter-spacing: -0.025em; }
+.stButton > button { border-radius: 10px; font-weight: 650; }
+[data-testid="stDataFrame"] { border: 1px solid #e5edf3; border-radius: 12px; overflow: hidden; }
+.finapp-hero { padding: 32px 34px; border-radius: 22px; color: white;
+  background: radial-gradient(circle at 85% 15%, rgba(119,255,205,.28), transparent 28%),
+              linear-gradient(120deg, #102a43 0%, #145b66 55%, #0f9d76 100%);
+  box-shadow: 0 14px 34px rgba(16,42,67,.16); margin: 0 0 22px 0; }
+.finapp-eyebrow { text-transform: uppercase; letter-spacing: .16em; font-size: .76rem; font-weight: 750; color: #a8f0d3; }
+.finapp-hero h1 { color: white !important; font-size: clamp(2.3rem, 5vw, 3.6rem); margin: 8px 0 5px 0; line-height: 1.05; }
+.finapp-hero p { color: #e6f4f2; font-size: 1.05rem; max-width: 760px; margin: 10px 0 0 0; }
+.finapp-chip { display: inline-block; margin-top: 20px; margin-right: 8px; padding: 7px 12px; border: 1px solid rgba(255,255,255,.25); border-radius: 30px; color: #f4fffb; background: rgba(255,255,255,.10); font-size: .82rem; }
+.finapp-section-note { color: #627d98; margin-top: -8px; margin-bottom: 14px; }
+</style>
+""", unsafe_allow_html=True)
+
 BANKS = {"Bank of Baroda": "BANKBARODA.NS", "Union Bank": "UNIONBANK.NS",
          "Central Bank": "CENTRALBK.NS", "UCO Bank": "UCOBANK.NS"}
 STOCKS = {**BANKS, "SBI": "SBIN.NS", "Sun Pharma": "SUNPHARMA.NS"}
@@ -98,11 +128,6 @@ st.sidebar.title("📈 FINAPP")
 PAGES = ["🏠 Overview", "📈 Live market", "🔎 Stock analysis", "📝 Paper trading", "💼 Portfolio", "📚 Research results"]
 page = st.sidebar.radio("Menu", PAGES, label_visibility="collapsed")
 st.sidebar.divider()
-st.markdown("""<style>
-[data-testid="stSidebar"] [role="radiogroup"] label {padding: 8px 14px; border-radius: 12px;}
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {background: #eaf6f0;}
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p {color: #15804f; font-weight: 700;}
-</style>""", unsafe_allow_html=True)
 
 # Keep one display name per NSE ticker so the same stock cannot appear twice.
 _unique_stocks = {}
@@ -126,6 +151,8 @@ st.sidebar.caption("Prices come from Yahoo Finance and may be delayed. For educa
 def live_market():
     st.title("Market Data")
     st.caption("Live market prices and technical charts for the selected stocks.")
+    st.markdown("---")
+    st.subheader("Stock Market Watchlist")
 
     for row in range(0, len(STOCKS), 4):
         cols = st.columns(4)
@@ -136,7 +163,7 @@ def live_market():
             else:
                 col.metric(label, "No data")
 
-    st.subheader(f"{name} candlestick")
+    st.subheader(f"Technical Chart — {name}")
     windows = {"Today, 1 min": ("1d", "1m"), "5 days, 5 min": ("5d", "5m"),
                "1 month": ("1mo", "1d"), "1 year": ("1y", "1d"), "5 years": ("5y", "1wk")}
     choice = st.radio("Window", list(windows), index=1, horizontal=True)
@@ -184,15 +211,22 @@ def market_metrics():
 
 
 if page == PAGES[0]:
-    st.title("Overview")
-    st.caption("Your dashboard for Indian equities, market indicators and research.")
-    st.write("FINAPP helps you track Indian bank stocks and the wider market in one place. See live prices "
-             "and candlestick charts, study each stock's risk and fundamentals, practise trading with "
-             "virtual money, build portfolios and review research results on bank returns.")
-    st.subheader("Market metrics")
+    st.markdown("""
+    <section class="finapp-hero">
+      <div class="finapp-eyebrow">Markets • Analytics • Research</div>
+      <h1>FINAPP</h1>
+      <p>Your all-in-one financial markets workspace. Track Indian equities, explore market movements,
+      analyse risk and fundamentals, test portfolio ideas and practise trading — all in one place.</p>
+      <span class="finapp-chip">📈 Live market watch</span>
+      <span class="finapp-chip">📊 Quantitative insights</span>
+      <span class="finapp-chip">💼 Portfolio tools</span>
+    </section>
+    """, unsafe_allow_html=True)
+    st.subheader("Market Overview")
+    st.markdown('<div class="finapp-section-note">Key indices, volatility and global indicators at a glance.</div>', unsafe_allow_html=True)
     market_metrics()
     st.caption("Change is against the previous close. Prices may be delayed.")
-    st.subheader("Macroeconomic news")
+    st.subheader("Market & Macroeconomic News")
     headlines = macro_news()
     for title, link, date in headlines:
         st.markdown(f"- [{title}]({link}) ({date})")
