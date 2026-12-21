@@ -17,7 +17,7 @@ import plotly.graph_objects as go
 import yfinance as yf
 from plotly.subplots import make_subplots
 
-st.set_page_config(page_title="Bank Trading Desk", page_icon="📈", layout="wide")
+st.set_page_config(page_title="FINAPP", page_icon="📈", layout="wide")
 
 BANKS = {"Bank of Baroda": "BANKBARODA.NS", "Union Bank": "UNIONBANK.NS",
          "Central Bank": "CENTRALBK.NS", "UCO Bank": "UCOBANK.NS"}
@@ -94,7 +94,7 @@ def bars(title, labels, series):
 
 
 # ---------- Sidebar ----------
-st.sidebar.title("📈 Bank Trading Desk")
+st.sidebar.title("📈 FINAPP")
 extra = st.sidebar.text_input("Add NSE symbols (comma separated)", placeholder="HDFCBANK, ICICIBANK")
 for s in [x.strip().upper() for x in extra.split(",") if x.strip()]:
     STOCKS[s] = s if s.endswith(".NS") else f"{s}.NS"
@@ -147,7 +147,10 @@ def live_market():
     st.caption(f"Latest candle: {d.index[-1]:%d %b %Y, %H:%M}")
 
 
-st.title("Indian Banking and Markets")
+st.title("FINAPP")
+st.write("FINAPP helps you track Indian bank stocks and the wider market in one place. See live prices "
+         "and candlestick charts, study each stock's risk and fundamentals, practise trading with "
+         "virtual money, build portfolios and review research results on bank returns.")
 
 
 @st.fragment(run_every=refresh)
@@ -168,9 +171,6 @@ overview, market, analysis, trade, portfolio, research = st.tabs(
     ["Overview", "Live market", "Stock analysis", "Paper trading", "Portfolio", "Research results"])
 
 with overview:
-    st.write("Track Indian bank stocks and the wider market in one place. See live prices and "
-             "candlestick charts, study each stock's risk and fundamentals, practise trading with "
-             "virtual money, build portfolios and review research results on bank returns.")
     st.subheader("Market metrics")
     market_metrics()
     st.caption("Change is against the previous close. Prices may be delayed.")
