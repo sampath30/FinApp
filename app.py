@@ -1,4 +1,7 @@
 import importlib.util
+import xml.etree.ElementTree as ET
+from urllib.parse import quote_plus
+from urllib.request import Request, urlopen
 
 import streamlit as st
 
@@ -49,6 +52,19 @@ def news(symbol):
             if c.get("title") and link:
                 items.append((c["title"], link))
         return items
+    except Exception:
+        return []
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def macro_news():
+    url = ("https://news.google.com/rss/search?q="
+           + quote_plus("India economy RBI inflation GDP when:7d") + "&hl=en-IN&gl=IN&ceid=IN:en")
+    try:
+        with urlopen(Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=10) as reply:
+            root = ET.fromstring(reply.read())
+        return [(i.findtext("title"), i.findtext("link"), (i.findtext("pubDate") or "")[:16])
+                for i in root.findall("./channel/item")[:8]]
     except Exception:
         return []
 
@@ -132,8 +148,38 @@ def live_market():
 
 
 st.title("Indian Banking and Markets")
-market, analysis, trade, portfolio, research = st.tabs(
-    ["Live market", "Stock analysis", "Paper trading", "Portfolio", "Research results"])
+
+
+@st.fragment(run_every=refresh)
+def market_metrics():
+    items = {"NIFTY 50": NIFTY, "Sensex": "^BSESN", "Bank Nifty": "^NSEBANK",
+             "India VIX": "^INDIAVIX", "USD/INR": "INR=X", "Brent crude (USD)": "BZ=F",
+             "Gold (USD)": "GC=F", "US 10-year yield (%)": "^TNX"}
+    cols = st.columns(4)
+    for i, (label, sym) in enumerate(items.items()):
+        q = quote(sym)
+        if q:
+            cols[i % 4].metric(label, f"{q[0]:,.2f}", f"{q[1]:+.2f}%")
+        else:
+            cols[i % 4].metric(label, "No data")
+
+
+overview, market, analysis, trade, portfolio, research = st.tabs(
+    ["Overview", "Live market", "Stock analysis", "Paper trading", "Portfolio", "Research results"])
+
+with overview:
+    st.write("Track Indian bank stocks and the wider market in one place. See live prices and "
+             "candlestick charts, study each stock's risk and fundamentals, practise trading with "
+             "virtual money, build portfolios and review research results on bank returns.")
+    st.subheader("Market metrics")
+    market_metrics()
+    st.caption("Change is against the previous close. Prices may be delayed.")
+    st.subheader("Macroeconomic news")
+    headlines = macro_news()
+    for title, link, date in headlines:
+        st.markdown(f"- [{title}]({link}) ({date})")
+    if not headlines:
+        st.info("News could not be loaded. Refresh the page in a few minutes.")
 
 with market:
     live_market()
