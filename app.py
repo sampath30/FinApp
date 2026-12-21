@@ -470,6 +470,48 @@ elif page == PAGES[2]:
 - **Risk:** volatility is {'high' if vol > 0.35 else 'moderate' if vol > 0.2 else 'low'} and the worst fall from a peak was {abs(drawdown):.0f}%.
 - **Reward for risk:** returns {'beat' if sharpe > 0 else 'did not beat'} the risk-free rate over the year.
 """)
+        # Selected-stock scenario analysis belongs in the Stock Analysis tab.
+        st.markdown("---")
+        st.subheader(f"Stock Scenario Analysis — {name}")
+        st.caption("Illustrative one-month scenarios based on the selected bank's trailing one-year daily returns; these are stress tests, not forecasts.")
+        stock_scenario_returns = ret.dropna()
+        if len(stock_scenario_returns) < 20:
+            st.info("Insufficient daily observations for stock scenario analysis.")
+        else:
+            stock_current_price = float(close.iloc[-1])
+            stock_days = 21
+            stock_expected = float(stock_scenario_returns.mean() * stock_days)
+            stock_month_vol = float(stock_scenario_returns.std() * np.sqrt(stock_days))
+            stock_scenarios = []
+            for scenario_label, z in [("Severe downside (-2σ)", -2), ("Downside (-1σ)", -1),
+                                      ("Base case", 0), ("Upside (+1σ)", 1), ("Strong upside (+2σ)", 2)]:
+                scenario_return = stock_expected + z * stock_month_vol
+                scenario_price = stock_current_price * (1 + scenario_return)
+                stock_scenarios.append([scenario_label, round(scenario_return * 100, 2),
+                                        round(scenario_price, 2), round(scenario_price-stock_current_price, 2)])
+            sm1, sm2, sm3 = st.columns(3)
+            sm1.metric("Latest available close", f"₹{stock_current_price:,.2f}")
+            sm2.metric("Expected 1-month return (historical mean)", f"{stock_expected*100:.2f}%")
+            sm3.metric("Estimated 1-month volatility", f"{stock_month_vol*100:.2f}%")
+            table(["Scenario", "Illustrative return (%)", "Implied price (₹)", "Change (₹)"], stock_scenarios)
+            stock_scenario_fig = go.Figure(go.Bar(
+                x=[r[0] for r in stock_scenarios], y=[r[2] for r in stock_scenarios],
+                marker_color=[DOWN, DOWN, "#627d98", UP, UP], text=[f"₹{r[2]:,.2f}" for r in stock_scenarios],
+                textposition="outside", name="Scenario price"))
+            stock_scenario_fig.add_hline(y=stock_current_price, line_dash="dash", line_color="#102a43",
+                                         annotation_text=f"Current ₹{stock_current_price:,.2f}")
+            stock_scenario_fig.update_layout(title=f"{name}: one-month stock scenarios", yaxis_title="Implied price (₹)",
+                showlegend=False, paper_bgcolor="rgba(255,255,255,0)", plot_bgcolor="rgba(255,255,255,0)",
+                font=dict(color="#102a43"), margin=dict(t=65, l=15, r=15, b=15))
+            st.plotly_chart(stock_scenario_fig, use_container_width=True)
+            stock_shock = st.slider(f"Custom stress test for {name} (%)", -30.0, 30.0, 0.0, 1.0,
+                                    help="User-defined what-if price shock; not a forecast.")
+            shocked_stock_price = stock_current_price * (1 + stock_shock / 100)
+            sc1, sc2, sc3 = st.columns(3)
+            sc1.metric("Hypothetical shock", f"{stock_shock:+.1f}%")
+            sc2.metric("Stressed share price", f"₹{shocked_stock_price:,.2f}")
+            sc3.metric("Impact on 100 shares", f"₹{(shocked_stock_price-stock_current_price)*100:+,.2f}")
+
         if info.get("longBusinessSummary"):
             with st.expander("About the business"):
                 st.write(info["longBusinessSummary"])
@@ -527,6 +569,7 @@ elif page == PAGES[4]:
     series = {p: history(STOCKS[p], years, "1d") for p in picks}
     series = {p: x.Close for p, x in series.items() if not x.empty}
     returns = pd.DataFrame(series).pct_change(fill_method=None).dropna()
+    portfolio_weights = None
     if len(series) < 2 or len(returns) < 60:
         st.info("Choose at least two stocks with enough shared history.")
     else:
@@ -536,6 +579,7 @@ elif page == PAGES[4]:
         v = np.sqrt(np.einsum("ij,jk,ik->i", w, cov, w))
         s = (r - rf) / v
         best, safest = s.argmax(), v.argmin()
+        portfolio_weights = w[best]
         st.subheader("Optimal Asset Allocation")
         table(["Stock", "Max Sharpe weight %", "Min volatility weight %"],
               [[p, round(w[best, i] * 100, 1), round(w[safest, i] * 100, 1)] for i, p in enumerate(series)])
@@ -554,88 +598,61 @@ elif page == PAGES[4]:
         st.plotly_chart(fig)
         st.caption("Weights are chosen on past data, so this is not a forecast.")
 
-    # Scenario analysis for the bank selected in the global sidebar dropdown.
+    # Portfolio-level scenario analysis uses the selected portfolio basket, not the sidebar stock.
     st.divider()
-    st.subheader(f"Scenario Analysis — {name}")
-    st.caption(
-        "Illustrative one-month price scenarios calculated from the selected bank's trailing "
-        "one-year daily returns. These are volatility-based stress scenarios, not price targets or forecasts."
-    )
-    scenario_history = history(symbol, "1y", "1d")
-    if scenario_history.empty or "Close" not in scenario_history:
-        st.info(f"Historical price data is unavailable for {name}; scenario analysis cannot be calculated yet.")
+    st.subheader("Portfolio Scenario Analysis")
+    st.caption("One-month portfolio stress scenarios are calculated from the combined daily returns of the selected bank-stock basket.")
+    if len(series) < 2 or len(returns) < 20:
+        st.info("Select at least two banks with 20 or more overlapping daily return observations to run portfolio scenario analysis.")
     else:
-        scenario_close = scenario_history["Close"].dropna()
-        scenario_returns = scenario_close.pct_change().dropna()
-        if len(scenario_returns) < 20:
-            st.info(f"There is not enough daily history for {name} to calculate reliable scenario ranges.")
+        # Use max-Sharpe weights when optimisation is available; otherwise use equal weights.
+        if portfolio_weights is not None and len(portfolio_weights) == len(returns.columns):
+            weight_method = "Max-Sharpe simulated allocation"
         else:
-            current_price = float(scenario_close.iloc[-1])
-            trading_days = 21  # Approximate one trading month.
-            expected_monthly_return = float(scenario_returns.mean() * trading_days)
-            monthly_volatility = float(scenario_returns.std() * np.sqrt(trading_days))
-
-            scenario_rows = []
-            for label, z_score in [
-                ("Severe downside (-2σ)", -2),
-                ("Downside (-1σ)", -1),
-                ("Base case (historical average)", 0),
-                ("Upside (+1σ)", 1),
-                ("Strong upside (+2σ)", 2),
-            ]:
-                scenario_return = expected_monthly_return + z_score * monthly_volatility
-                scenario_price = current_price * (1 + scenario_return)
-                scenario_rows.append({
-                    "Scenario": label,
-                    "Illustrative return (%)": round(scenario_return * 100, 2),
-                    "Implied price (₹)": round(scenario_price, 2),
-                    "Change from current (₹)": round(scenario_price - current_price, 2),
-                })
-
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Selected bank", name)
-            m2.metric("Latest available close", f"₹{current_price:,.2f}")
-            m3.metric("Estimated 1-month volatility", f"{monthly_volatility * 100:.2f}%")
-            table(
-                ["Scenario", "Illustrative return (%)", "Implied price (₹)", "Change from current (₹)"],
-                [[row["Scenario"], row["Illustrative return (%)"], row["Implied price (₹)"],
-                  row["Change from current (₹)"]] for row in scenario_rows]
-            )
-
-            scenario_fig = go.Figure(go.Bar(
-                x=[row["Scenario"] for row in scenario_rows],
-                y=[row["Implied price (₹)"] for row in scenario_rows],
+            portfolio_weights = np.repeat(1 / len(returns.columns), len(returns.columns))
+            weight_method = "Equal-weight allocation (optimisation unavailable)"
+        portfolio_daily_returns = returns @ portfolio_weights
+        portfolio_daily_returns = portfolio_daily_returns.dropna()
+        if len(portfolio_daily_returns) < 20:
+            st.info("Not enough overlapping portfolio returns for scenario analysis.")
+        else:
+            horizon_days = 21
+            portfolio_expected = float(portfolio_daily_returns.mean() * horizon_days)
+            portfolio_month_vol = float(portfolio_daily_returns.std() * np.sqrt(horizon_days))
+            initial_value = st.number_input("Hypothetical portfolio value (₹)", min_value=1000.0,
+                                            max_value=100000000.0, value=1000000.0, step=50000.0)
+            portfolio_scenarios = []
+            for scenario_label, z in [("Severe downside (-2σ)", -2), ("Downside (-1σ)", -1),
+                                      ("Base case", 0), ("Upside (+1σ)", 1), ("Strong upside (+2σ)", 2)]:
+                scenario_return = portfolio_expected + z * portfolio_month_vol
+                scenario_value = initial_value * (1 + scenario_return)
+                portfolio_scenarios.append([scenario_label, round(scenario_return*100, 2),
+                                            round(scenario_value, 2), round(scenario_value-initial_value, 2)])
+            pm1, pm2, pm3 = st.columns(3)
+            pm1.metric("Portfolio basket", f"{len(returns.columns)} banks")
+            pm2.metric("Allocation method", weight_method)
+            pm3.metric("Estimated 1-month volatility", f"{portfolio_month_vol*100:.2f}%")
+            table(["Scenario", "Illustrative return (%)", "Portfolio value (₹)", "P/L vs initial value (₹)"],
+                  portfolio_scenarios)
+            portfolio_scenario_fig = go.Figure(go.Bar(
+                x=[r[0] for r in portfolio_scenarios], y=[r[2] for r in portfolio_scenarios],
                 marker_color=[DOWN, DOWN, "#627d98", UP, UP],
-                text=[f"₹{row['Implied price (₹)']:,.2f}" for row in scenario_rows],
-                textposition="outside",
-                name="Scenario price",
-            ))
-            scenario_fig.add_hline(y=current_price, line_dash="dash", line_color="#102a43",
-                                   annotation_text=f"Current ₹{current_price:,.2f}")
-            scenario_fig.update_layout(
-                title=f"{name}: illustrative one-month price scenarios",
-                yaxis_title="Implied price (₹)",
-                xaxis_title="Scenario",
-                showlegend=False,
-                paper_bgcolor="rgba(255,255,255,0)",
-                plot_bgcolor="rgba(255,255,255,0)",
-                font=dict(color="#102a43"),
-                margin=dict(t=65, l=15, r=15, b=15),
-            )
-            st.plotly_chart(scenario_fig, use_container_width=True)
-
-            st.markdown("**Custom stress test**")
-            custom_shock = st.slider(
-                f"Apply a hypothetical price shock to {name} (%)",
-                min_value=-30.0, max_value=30.0, value=0.0, step=1.0,
-                help="This is a user-defined what-if shock, not a forecast."
-            )
-            stressed_price = current_price * (1 + custom_shock / 100)
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Hypothetical shock", f"{custom_shock:+.1f}%")
-            c2.metric("Scenario price", f"₹{stressed_price:,.2f}",
-                      f"₹{stressed_price - current_price:+,.2f}")
-            c3.metric("Impact on 100 shares", f"₹{(stressed_price - current_price) * 100:+,.2f}")
+                text=[f"₹{r[2]:,.0f}" for r in portfolio_scenarios], textposition="outside",
+                name="Scenario portfolio value"))
+            portfolio_scenario_fig.add_hline(y=initial_value, line_dash="dash", line_color="#102a43",
+                                              annotation_text=f"Initial ₹{initial_value:,.0f}")
+            portfolio_scenario_fig.update_layout(title="Selected portfolio: one-month stress scenarios",
+                yaxis_title="Hypothetical portfolio value (₹)", showlegend=False,
+                paper_bgcolor="rgba(255,255,255,0)", plot_bgcolor="rgba(255,255,255,0)",
+                font=dict(color="#102a43"), margin=dict(t=65, l=15, r=15, b=15))
+            st.plotly_chart(portfolio_scenario_fig, use_container_width=True)
+            portfolio_shock = st.slider("Custom portfolio return shock (%)", -30.0, 30.0, 0.0, 1.0,
+                                         help="Applies a user-defined shock to the hypothetical portfolio value; not a forecast.")
+            shocked_portfolio_value = initial_value * (1 + portfolio_shock / 100)
+            pc1, pc2, pc3 = st.columns(3)
+            pc1.metric("Hypothetical portfolio shock", f"{portfolio_shock:+.1f}%")
+            pc2.metric("Stressed portfolio value", f"₹{shocked_portfolio_value:,.2f}")
+            pc3.metric("Portfolio impact", f"₹{shocked_portfolio_value-initial_value:+,.2f}")
 
 elif page == PAGES[5]:
     st.title("Research Results")
