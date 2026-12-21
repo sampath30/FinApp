@@ -55,6 +55,21 @@ st.markdown("""
   min-height: 44px !important;
 }
 [data-testid="stSidebar"] [data-testid="stNumberInput"] button svg { fill: #102a43 !important; }
+/* Keep sidebar field labels white while input values remain dark and readable. */
+[data-testid="stSidebar"] [data-testid="stSelectbox"] > label,
+[data-testid="stSidebar"] [data-testid="stSelectbox"] > label p,
+[data-testid="stSidebar"] [data-testid="stSelectbox"] > label span,
+[data-testid="stSidebar"] [data-testid="stNumberInput"] > label,
+[data-testid="stSidebar"] [data-testid="stNumberInput"] > label p,
+[data-testid="stSidebar"] [data-testid="stNumberInput"] > label span,
+[data-testid="stSidebar"] .stSelectbox label,
+[data-testid="stSidebar"] .stSelectbox label p,
+[data-testid="stSidebar"] .stNumberInput label,
+[data-testid="stSidebar"] .stNumberInput label p {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  opacity: 1 !important;
+}
 [data-testid="stSidebar"] [role="radiogroup"] label { padding: 9px 13px; border-radius: 11px; }
 [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) { background: rgba(88, 210, 164, .20); }
 [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p { color: #8df0c5 !important; font-weight: 700; }
