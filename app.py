@@ -103,9 +103,17 @@ st.markdown("""<style>
 [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {background: #eaf6f0;}
 [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p {color: #15804f; font-weight: 700;}
 </style>""", unsafe_allow_html=True)
-extra = st.sidebar.text_input("Add NSE symbols (comma separated)", placeholder="HDFCBANK, ICICIBANK")
-for s in [x.strip().upper() for x in extra.split(",") if x.strip()]:
-    STOCKS[s] = s if s.endswith(".NS") else f"{s}.NS"
+
+# Keep one display name per NSE ticker so the same stock cannot appear twice.
+_unique_stocks = {}
+_seen_symbols = set()
+for stock_name, stock_symbol in STOCKS.items():
+    normalized_symbol = stock_symbol.strip().upper()
+    if normalized_symbol not in _seen_symbols:
+        _unique_stocks[stock_name] = normalized_symbol
+        _seen_symbols.add(normalized_symbol)
+STOCKS = _unique_stocks
+
 name = st.sidebar.selectbox("Stock", list(STOCKS))
 symbol = STOCKS[name]
 refresh = st.sidebar.select_slider("Refresh every (seconds)", [30, 60, 120, 300], value=60)
@@ -116,6 +124,9 @@ st.sidebar.caption("Prices come from Yahoo Finance and may be delayed. For educa
 # ---------- Live ticker and candlestick ----------
 @st.fragment(run_every=refresh)
 def live_market():
+    st.title("Market Data")
+    st.caption("Live market prices and technical charts for the selected stocks.")
+
     for row in range(0, len(STOCKS), 4):
         cols = st.columns(4)
         for col, (label, sym) in zip(cols, list(STOCKS.items())[row:row + 4]):
