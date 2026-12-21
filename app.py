@@ -26,7 +26,19 @@ st.markdown("""
 .stApp { background: linear-gradient(180deg, #f5f9fc 0%, #ffffff 34%, #f7fafc 100%); }
 .block-container { padding-top: 2rem; padding-bottom: 3rem; max-width: 1500px; }
 [data-testid="stSidebar"] { background: linear-gradient(180deg, #102a43 0%, #163f5c 100%); }
-[data-testid="stSidebar"] * { color: #f4f8fb !important; }
+[data-testid="stSidebar"] * { color: #f4f8fb; }
+[data-testid="stSidebar"] [data-baseweb="select"] > div,
+[data-testid="stSidebar"] [data-baseweb="input"] > div,
+[data-testid="stSidebar"] [data-testid="stNumberInput"] input {
+  background: #ffffff !important; border: 1px solid #d8e3eb !important;
+  border-radius: 10px !important;
+}
+[data-testid="stSidebar"] [data-baseweb="select"] *,
+[data-testid="stSidebar"] [data-baseweb="input"] input,
+[data-testid="stSidebar"] [data-testid="stNumberInput"] input {
+  color: #102a43 !important; -webkit-text-fill-color: #102a43 !important;
+}
+[data-testid="stSidebar"] [data-testid="stNumberInput"] button svg { fill: #102a43 !important; }
 [data-testid="stSidebar"] [role="radiogroup"] label { padding: 9px 13px; border-radius: 11px; }
 [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) { background: rgba(88, 210, 164, .20); }
 [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p { color: #8df0c5 !important; font-weight: 700; }
@@ -46,12 +58,24 @@ h1, h2, h3 { color: #102a43; letter-spacing: -0.025em; }
 .finapp-hero p { color: #e6f4f2; font-size: 1.05rem; max-width: 760px; margin: 10px 0 0 0; }
 .finapp-chip { display: inline-block; margin-top: 20px; margin-right: 8px; padding: 7px 12px; border: 1px solid rgba(255,255,255,.25); border-radius: 30px; color: #f4fffb; background: rgba(255,255,255,.10); font-size: .82rem; }
 .finapp-section-note { color: #627d98; margin-top: -8px; margin-bottom: 14px; }
+[data-testid="stPlotlyChart"], [data-testid="stDataFrame"] { border-radius: 14px; }
+[data-testid="stTabs"] button { font-weight: 650; }
+.stSelectbox [data-baseweb="select"] > div, .stMultiSelect [data-baseweb="select"] > div {
+  border-radius: 10px; border-color: #d8e3eb;
+}
+hr { border-color: #dce6ed; }
 </style>
 """, unsafe_allow_html=True)
 
-BANKS = {"Bank of Baroda": "BANKBARODA.NS", "Union Bank": "UNIONBANK.NS",
-         "Central Bank": "CENTRALBK.NS", "UCO Bank": "UCOBANK.NS"}
-STOCKS = {**BANKS, "SBI": "SBIN.NS", "Sun Pharma": "SUNPHARMA.NS"}
+BANKS = {
+    "Bank of Baroda": "BANKBARODA.NS",
+    "Union Bank": "UNIONBANK.NS",
+    "Central Bank": "CENTRALBK.NS",
+    "UCO Bank": "UCOBANK.NS",
+    "SBI": "SBIN.NS",
+}
+# FINAPP is focused on the five-bank universe; non-bank stocks are excluded.
+STOCKS = dict(BANKS)
 NIFTY = "^NSEI"
 UP, DOWN = "#0f9d76", "#d64550"
 
@@ -114,8 +138,43 @@ def rsi(close, n=14):
     return 100 - 100 / (1 + gain / loss)
 
 
+def bank_metrics(symbol, risk_free_rate):
+    """Calculate comparable one-year metrics for a bank stock."""
+    d = history(symbol, "1y", "1d")
+    if len(d) < 60:
+        return None
+    close = d["Close"].dropna()
+    returns = close.pct_change().dropna()
+    if returns.empty:
+        return None
+    annual_vol = returns.std() * np.sqrt(252)
+    annual_return = (close.iloc[-1] / close.iloc[0] - 1) * 100
+    sharpe = ((returns.mean() * 252 - risk_free_rate) / annual_vol
+              if annual_vol and np.isfinite(annual_vol) else np.nan)
+    max_drawdown = (close / close.cummax() - 1).min() * 100
+    var_95 = -np.percentile(returns, 5) * 100
+    benchmark = history(NIFTY, "1y", "1d")
+    beta = np.nan
+    if not benchmark.empty:
+        pair = pd.concat(
+            [returns.rename("stock"), benchmark["Close"].pct_change().rename("market")],
+            axis=1, join="inner"
+        ).dropna()
+        if len(pair) > 2 and pair["market"].var() != 0:
+            beta = pair["stock"].cov(pair["market"]) / pair["market"].var()
+    momentum = rsi(close).iloc[-1]
+    sma20 = close.rolling(20).mean().iloc[-1]
+    sma50 = close.rolling(50).mean().iloc[-1]
+    return {
+        "return": annual_return, "volatility": annual_vol * 100,
+        "sharpe": sharpe, "drawdown": max_drawdown,
+        "var95": var_95, "beta": beta, "rsi": momentum,
+        "trend": "Positive" if sma20 > sma50 else "Weak",
+    }
+
+
 def table(cols, rows):
-    st.dataframe(pd.DataFrame(rows, columns=cols), hide_index=True)
+    st.dataframe(pd.DataFrame(rows, columns=cols), hide_index=True, use_container_width=True)
 
 
 def bars(title, labels, series):
@@ -129,20 +188,15 @@ PAGES = ["🏠 Overview", "📈 Live market", "🔎 Stock analysis", "📝 Paper
 page = st.sidebar.radio("Menu", PAGES, label_visibility="collapsed")
 st.sidebar.divider()
 
-# Keep one display name per NSE ticker so the same stock cannot appear twice.
-_unique_stocks = {}
-_seen_symbols = set()
-for stock_name, stock_symbol in STOCKS.items():
-    normalized_symbol = stock_symbol.strip().upper()
-    if normalized_symbol not in _seen_symbols:
-        _unique_stocks[stock_name] = normalized_symbol
-        _seen_symbols.add(normalized_symbol)
-STOCKS = _unique_stocks
-
-name = st.sidebar.selectbox("Stock", list(STOCKS))
+# Five unique bank tickers are shared consistently across all app tabs.
+name = st.sidebar.selectbox("Select bank stock", list(STOCKS), key="selected_bank")
 symbol = STOCKS[name]
 refresh = st.sidebar.select_slider("Refresh every (seconds)", [30, 60, 120, 300], value=60)
-rf = st.sidebar.number_input("Risk-free rate (% a year)", 0.0, 15.0, 6.5, 0.25) / 100
+rf_percent = st.sidebar.number_input(
+    "Risk-free rate (% a year)", min_value=0.0, max_value=15.0,
+    value=6.5, step=0.25, format="%.2f", key="risk_free_rate"
+)
+rf = rf_percent / 100
 st.sidebar.caption("Prices come from Yahoo Finance and may be delayed. For education, not investment advice.")
 
 
@@ -150,7 +204,7 @@ st.sidebar.caption("Prices come from Yahoo Finance and may be delayed. For educa
 @st.fragment(run_every=refresh)
 def live_market():
     st.title("Market Data")
-    st.caption("Live market prices and technical charts for the selected stocks.")
+    st.caption("FINAPP | Live prices, bank-stock watchlist and technical charts.")
     st.markdown("---")
     st.subheader("Stock Market Watchlist")
 
@@ -187,8 +241,14 @@ def live_market():
         breaks.append(dict(bounds=[15.5, 9.25], pattern="hour"))
     if windows[choice][1] != "1wk":
         fig.update_xaxes(rangebreaks=breaks)
-    fig.update_layout(height=680, xaxis_rangeslider_visible=False, margin=dict(l=0, r=0, t=10, b=0),
-                      legend=dict(orientation="h"))
+    fig.update_layout(
+        height=680, xaxis_rangeslider_visible=False,
+        margin=dict(l=0, r=0, t=10, b=0),
+        legend=dict(orientation="h"),
+        paper_bgcolor="rgba(255,255,255,0)",
+        plot_bgcolor="rgba(255,255,255,0)",
+        font=dict(color="#102a43")
+    )
     st.plotly_chart(fig)
     st.caption(f"Latest candle: {d.index[-1]:%d %b %Y, %H:%M}")
 
@@ -215,8 +275,8 @@ if page == PAGES[0]:
     <section class="finapp-hero">
       <div class="finapp-eyebrow">Markets • Analytics • Research</div>
       <h1>FINAPP</h1>
-      <p>Your all-in-one financial markets workspace. Track Indian equities, explore market movements,
-      analyse risk and fundamentals, test portfolio ideas and practise trading — all in one place.</p>
+      <p>Your all-in-one banking-sector market workspace. Track five major Indian bank stocks,
+      explore market movements, analyse risk and fundamentals, test portfolio ideas and practise trading.</p>
       <span class="finapp-chip">📈 Live market watch</span>
       <span class="finapp-chip">📊 Quantitative insights</span>
       <span class="finapp-chip">💼 Portfolio tools</span>
@@ -238,8 +298,46 @@ elif page == PAGES[1]:
     live_market()
 
 elif page == PAGES[2]:
-    st.title("Stock Analysis")
-    st.caption(f"Quantitative performance, risk metrics and fundamentals for {name}.")
+    st.title("Bank Stock Analysis")
+    st.caption("Compare all five banks first, then explore detailed metrics for the selected bank.")
+    st.markdown("---")
+
+    st.subheader("All-Bank Performance & Risk Comparison")
+    st.caption("One-year metrics calculated from Yahoo Finance daily closing prices. Risk-free rate is taken from the sidebar.")
+    comparison_rows = []
+    normalized_prices = {}
+    for bank_name, bank_symbol in BANKS.items():
+        metrics = bank_metrics(bank_symbol, rf)
+        if metrics is not None:
+            comparison_rows.append([
+                bank_name, f"{metrics['return']:.2f}%",
+                f"{metrics['volatility']:.2f}%",
+                "n/a" if not np.isfinite(metrics["sharpe"]) else f"{metrics['sharpe']:.2f}",
+                f"{metrics['drawdown']:.2f}%",
+                f"{metrics['var95']:.2f}%",
+                "n/a" if not np.isfinite(metrics["beta"]) else f"{metrics['beta']:.2f}",
+                f"{metrics['rsi']:.1f}", metrics["trend"]
+            ])
+        bank_history = history(bank_symbol, "1y", "1d")
+        if not bank_history.empty:
+            normalized_prices[bank_name] = bank_history["Close"] / bank_history["Close"].dropna().iloc[0] * 100
+
+    if comparison_rows:
+        table(
+            ["Bank", "Return", "Volatility", "Sharpe", "Max drawdown", "1-day VaR 95%", "Beta", "RSI", "Trend"],
+            comparison_rows
+        )
+    else:
+        st.info("Bank comparison data is temporarily unavailable. Please try refreshing.")
+
+    if len(normalized_prices) >= 2:
+        st.subheader("Indexed Bank Share-Price Performance")
+        indexed = pd.DataFrame(normalized_prices).dropna(how="all")
+        st.line_chart(indexed, use_container_width=True)
+        st.caption("Each series starts at 100 to make percentage performance comparable.")
+
+    st.markdown("---")
+    st.subheader(f"Detailed Analysis — {name}")
     d = history(symbol, "1y", "1d")
     if len(d) < 60:
         st.info("Not enough price history to analyse this stock.")
@@ -299,7 +397,7 @@ elif page == PAGES[2]:
 
 elif page == PAGES[3]:
     st.title("Paper Trading")
-    st.caption("Practise buying and selling shares with virtual money. No real orders are placed.")
+    st.caption("Practise buying and selling the five supported bank stocks with virtual money. No real orders are placed.")
     st.subheader("Order Entry")
     st.session_state.setdefault("cash", 1_000_000.0)
     st.session_state.setdefault("holdings", {})
@@ -337,9 +435,9 @@ elif page == PAGES[3]:
 
 elif page == PAGES[4]:
     st.title("Portfolio Optimisation")
-    st.caption("Compare portfolio allocations using historical returns, volatility and risk-adjusted performance.")
+    st.caption("Build and compare portfolios using Bank of Baroda, Union Bank, Central Bank, UCO Bank and SBI.")
     st.subheader("Portfolio Inputs")
-    picks = st.multiselect("Stocks", list(STOCKS), default=list(STOCKS)[:5])
+    picks = st.multiselect("Bank stocks", list(BANKS), default=list(BANKS))
     years = st.radio("History", ["1y", "5y"], index=1, horizontal=True)
     series = {p: history(STOCKS[p], years, "1d") for p in picks}
     series = {p: x.Close for p, x in series.items() if not x.empty}
@@ -361,8 +459,13 @@ elif page == PAGES[4]:
                                    marker=dict(color=s, colorscale="Viridis", showscale=True, size=4)))
         fig.add_trace(go.Scatter(x=[v[best] * 100], y=[r[best] * 100], mode="markers", name="Max Sharpe",
                                  marker=dict(symbol="star", size=18, color=DOWN)))
-        fig.update_layout(xaxis_title="Volatility %", yaxis_title="Annual return %",
-                          legend=dict(orientation="h"))
+        fig.update_layout(
+            xaxis_title="Volatility %", yaxis_title="Annual return %",
+            legend=dict(orientation="h"),
+            paper_bgcolor="rgba(255,255,255,0)",
+            plot_bgcolor="rgba(255,255,255,0)",
+            font=dict(color="#102a43")
+        )
         st.plotly_chart(fig)
         st.caption("Weights are chosen on past data, so this is not a forecast.")
 
@@ -405,5 +508,5 @@ elif page == PAGES[5]:
         for window, rows in saved.items():
             st.markdown(f"**{window}**")
             table(cols, rows)
-        st.info("Sun Pharma and SBI gave the best return for risk. "
-                "Methods also included VaR, drawdown, efficient frontier, ADF, ARDL and diagnostics.")
+        st.info("This saved report section contains historical portfolio outputs. "
+                "Use the live Bank Stock Analysis tab for updated bank-wise market metrics.")
