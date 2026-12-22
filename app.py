@@ -244,7 +244,7 @@ def bars(title, labels, series):
 
 # ---------- Sidebar ----------
 st.sidebar.title("📈 BankEdge")
-PAGES = ["🏠 Overview", "📈 Live market", "🔎 Stock analysis", "📝 Paper trading", "💼 Portfolio", "📚 Research results"]
+PAGES = ["🏠 Overview", "📈 Live market", "🔎 Stock analysis", "📝 Paper trading", "💼 Portfolio", "📚 Research results", "ℹ️ About"]
 page = st.sidebar.radio("Menu", PAGES, label_visibility="collapsed")
 st.sidebar.divider()
 
@@ -766,3 +766,60 @@ elif page == PAGES[5]:
             table(cols, rows)
         st.info("This saved report section contains historical portfolio outputs. "
                 "Use the live Bank Stock Analysis tab for updated bank-wise market metrics.")
+
+
+elif page == PAGES[6]:
+    # ---------- About BankEdge ----------
+    st.title("About BankEdge")
+    st.subheader("Analyse. Optimise. Invest.")
+    st.markdown("---")
+
+    logo_col, team_col = st.columns([1, 2], gap="large", vertical_alignment="center")
+    with logo_col:
+        st.markdown("""
+        <div style="min-height:250px;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+          <div style="font-size:100px;line-height:1;font-weight:900;letter-spacing:-10px;
+                      color:#102a43;position:relative;">
+            B<span style="color:#0f9d76;">↗</span>
+          </div>
+          <div style="font-size:2rem;font-weight:850;letter-spacing:-1.5px;color:#102a43;">
+            Bank<span style="color:#0f9d76;">Edge</span>
+          </div>
+          <div style="font-size:.82rem;letter-spacing:.16em;text-transform:uppercase;
+                      color:#627d98;margin-top:8px;">Banking & Portfolio Analytics</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with team_col:
+        st.markdown("### Project Team")
+        team_members = [
+            "Sai Sampath Dharmapuri",
+            "Shruti Agarwal",
+            "Vishnu Sharan Ramadas",
+            "Ashwin KN",
+            "Hifa K",
+        ]
+        for member in team_members:
+            st.markdown(f"- {member}")
+
+        st.markdown("### Faculty Guide")
+        st.markdown("""
+        <div style="background:#ffffff;border:1px solid #e5edf3;border-radius:14px;
+                    padding:18px 20px;box-shadow:0 4px 14px rgba(16,42,67,.045);">
+          <div style="font-size:1.05rem;font-weight:750;color:#102a43;">
+            Dr. Neha Chhabra Roy
+          </div>
+          <div style="color:#627d98;margin-top:5px;">Faculty Guide</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.markdown("---")
+    st.markdown("### About the Platform")
+    st.write(
+        "BankEdge is a banking and financial analytics platform designed to bring "
+        "market monitoring, individual bank-stock analysis, volatility modelling, "
+        "paper trading, portfolio optimisation and scenario analysis together in "
+        "one place. It combines market data with quantitative tools to support "
+        "learning, analysis and informed financial decision-making."
+    )
+    st.caption("BankEdge is an academic analytics project. Market data may be delayed; outputs are illustrative and are not investment advice.")
