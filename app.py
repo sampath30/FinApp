@@ -5,7 +5,7 @@ from urllib.request import Request, urlopen
 
 import streamlit as st
 
-missing = [m for m in ("numpy", "pandas", "plotly", "yfinance") if importlib.util.find_spec(m) is None]
+missing = [m for m in ("numpy", "pandas", "plotly", "yfinance", "arch") if importlib.util.find_spec(m) is None]
 if missing:
     st.error(f"Missing packages: {', '.join(missing)}. Add requirements.txt to your GitHub "
              "repository (same folder as app.py, or the repository root), then reboot the app.")
@@ -15,14 +15,15 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import yfinance as yf
+from arch import arch_model
 from plotly.subplots import make_subplots
 
-st.set_page_config(page_title="BankEdge | Trading & Portfolio Lab", page_icon="📈", layout="wide")
+st.set_page_config(page_title="BankEdge | Trading & Portfolio Analytics", page_icon="📈", layout="wide")
 
 # ---------- Visual theme ----------
 st.markdown("""
 <style>
-:root { --finapp-green: #0f9d76; --finapp-dark: #102a43; --finapp-muted: #627d98; }
+:root { --bankedge-green: #0f9d76; --bankedge-dark: #102a43; --bankedge-muted: #627d98; }
 .stApp { background: linear-gradient(180deg, #f5f9fc 0%, #ffffff 34%, #f7fafc 100%); }
 .block-container { padding-top: 2rem; padding-bottom: 3rem; max-width: 1500px; }
 [data-testid="stSidebar"] { background: linear-gradient(180deg, #102a43 0%, #163f5c 100%); }
@@ -80,15 +81,15 @@ st.markdown("""
 h1, h2, h3 { color: #102a43; letter-spacing: -0.025em; }
 .stButton > button { border-radius: 10px; font-weight: 650; }
 [data-testid="stDataFrame"] { border: 1px solid #e5edf3; border-radius: 12px; overflow: hidden; }
-.finapp-hero { padding: 32px 34px; border-radius: 22px; color: white;
+.bankedge-hero { padding: 32px 34px; border-radius: 22px; color: white;
   background: radial-gradient(circle at 85% 15%, rgba(119,255,205,.28), transparent 28%),
               linear-gradient(120deg, #102a43 0%, #145b66 55%, #0f9d76 100%);
   box-shadow: 0 14px 34px rgba(16,42,67,.16); margin: 0 0 22px 0; }
-.finapp-eyebrow { text-transform: uppercase; letter-spacing: .16em; font-size: .76rem; font-weight: 750; color: #a8f0d3; }
-.finapp-hero h1 { color: white !important; font-size: clamp(2.3rem, 5vw, 3.6rem); margin: 8px 0 5px 0; line-height: 1.05; }
-.finapp-hero p { color: #e6f4f2; font-size: 1.05rem; max-width: 760px; margin: 10px 0 0 0; }
-.finapp-chip { display: inline-block; margin-top: 20px; margin-right: 8px; padding: 7px 12px; border: 1px solid rgba(255,255,255,.25); border-radius: 30px; color: #f4fffb; background: rgba(255,255,255,.10); font-size: .82rem; }
-.finapp-section-note { color: #627d98; margin-top: -8px; margin-bottom: 14px; }
+.bankedge-eyebrow { text-transform: uppercase; letter-spacing: .16em; font-size: .76rem; font-weight: 750; color: #a8f0d3; }
+.bankedge-hero h1 { color: white !important; font-size: clamp(2.3rem, 5vw, 3.6rem); margin: 8px 0 5px 0; line-height: 1.05; }
+.bankedge-hero p { color: #e6f4f2; font-size: 1.05rem; max-width: 760px; margin: 10px 0 0 0; }
+.bankedge-chip { display: inline-block; margin-top: 20px; margin-right: 8px; padding: 7px 12px; border: 1px solid rgba(255,255,255,.25); border-radius: 30px; color: #f4fffb; background: rgba(255,255,255,.10); font-size: .82rem; }
+.bankedge-section-note { color: #627d98; margin-top: -8px; margin-bottom: 14px; }
 [data-testid="stPlotlyChart"], [data-testid="stDataFrame"] { border-radius: 14px; }
 [data-testid="stTabs"] button { font-weight: 650; }
 .stSelectbox [data-baseweb="select"] > div, .stMultiSelect [data-baseweb="select"] > div {
@@ -356,18 +357,18 @@ def market_metrics():
 
 if page == PAGES[0]:
     st.markdown("""
-    <section class="finapp-hero">
-      <div class="finapp-eyebrow">Markets • Analytics • Research</div>
+    <section class="bankedge-hero">
+      <div class="bankedge-eyebrow">Markets • Analytics • Research</div>
       <h1>BankEdge</h1>
       <p>Your all-in-one banking-sector market workspace. Track six major Indian bank stocks,
       explore market movements, analyse risk and fundamentals, test portfolio ideas and practise trading.</p>
-      <span class="finapp-chip">📈 Live market watch</span>
-      <span class="finapp-chip">📊 Quantitative insights</span>
-      <span class="finapp-chip">💼 Portfolio tools</span>
+      <span class="bankedge-chip">📈 Live market watch</span>
+      <span class="bankedge-chip">📊 Quantitative insights</span>
+      <span class="bankedge-chip">💼 Portfolio tools</span>
     </section>
     """, unsafe_allow_html=True)
     st.subheader("Market Overview")
-    st.markdown('<div class="finapp-section-note">Key indices, volatility and global indicators at a glance.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="bankedge-section-note">Key indices, volatility and global indicators at a glance.</div>', unsafe_allow_html=True)
     market_metrics()
     st.caption("Change is against the previous close. Prices may be delayed.")
     st.subheader("Market & Macroeconomic News")
@@ -511,6 +512,75 @@ elif page == PAGES[2]:
             sc1.metric("Hypothetical shock", f"{stock_shock:+.1f}%")
             sc2.metric("Stressed share price", f"₹{shocked_stock_price:,.2f}")
             sc3.metric("Impact on 100 shares", f"₹{(shocked_stock_price-stock_current_price)*100:+,.2f}")
+
+        # ---------- ARCH / GARCH volatility modelling ----------
+        st.markdown("---")
+        st.subheader(f"ARCH / GARCH Volatility Model — {name}")
+        st.caption(
+            "A GARCH(1,1) model estimates time-varying volatility from historical daily returns. "
+            "The 21-trading-day output is a statistical risk estimate, not a price or return prediction."
+        )
+        garch_returns = (ret.dropna().tail(750) * 100).astype(float)
+        if len(garch_returns) < 100:
+            st.info("At least 100 daily return observations are required for a meaningful ARCH/GARCH fit.")
+        else:
+            try:
+                with st.spinner("Estimating ARCH and GARCH volatility models..."):
+                    # ARCH(1): volatility responds to the previous squared shock.
+                    arch_fit = arch_model(
+                        garch_returns, mean="Constant", vol="ARCH", p=1,
+                        dist="normal", rescale=False
+                    ).fit(disp="off", show_warning=False)
+                    # GARCH(1,1): adds persistence through the previous conditional variance.
+                    garch_fit = arch_model(
+                        garch_returns, mean="Constant", vol="GARCH", p=1, q=1,
+                        dist="normal", rescale=False
+                    ).fit(disp="off", show_warning=False)
+
+                arch_forecast = arch_fit.forecast(horizon=21, reindex=False)
+                garch_forecast = garch_fit.forecast(horizon=21, reindex=False)
+                arch_21d_vol = float(np.sqrt(arch_forecast.variance.iloc[-1].sum()))
+                garch_21d_vol = float(np.sqrt(garch_forecast.variance.iloc[-1].sum()))
+                garch_annual_vol = float(np.sqrt(garch_fit.conditional_volatility.iloc[-1] ** 2 * 252))
+                params = garch_fit.params
+                alpha = float(params.get("alpha[1]", np.nan))
+                beta = float(params.get("beta[1]", np.nan))
+                persistence = alpha + beta if np.isfinite(alpha) and np.isfinite(beta) else np.nan
+
+                gm1, gm2, gm3 = st.columns(3)
+                gm1.metric("ARCH(1) 21-day volatility", f"{arch_21d_vol:.2f}%")
+                gm2.metric("GARCH(1,1) 21-day volatility", f"{garch_21d_vol:.2f}%")
+                gm3.metric("GARCH annualised current volatility", f"{garch_annual_vol:.2f}%")
+
+                garch_table = [
+                    ["Constant mean (μ)", float(params.get("mu", np.nan))],
+                    ["Long-run variance component (ω)", float(params.get("omega", np.nan))],
+                    ["ARCH coefficient (α₁)", alpha],
+                    ["GARCH coefficient (β₁)", beta],
+                    ["Volatility persistence (α₁ + β₁)", persistence],
+                    ["AIC", float(garch_fit.aic)],
+                    ["BIC", float(garch_fit.bic)],
+                ]
+                table(["GARCH(1,1) parameter / statistic", "Estimated value"],
+                      [[k, f"{v:.6f}" if np.isfinite(v) else "n/a"] for k, v in garch_table])
+
+                vol_frame = pd.DataFrame({
+                    "ARCH(1) conditional volatility (%)": arch_fit.conditional_volatility,
+                    "GARCH(1,1) conditional volatility (%)": garch_fit.conditional_volatility,
+                }, index=garch_returns.index)
+                vol_frame = vol_frame.tail(180)
+                st.line_chart(vol_frame, use_container_width=True)
+                st.caption(
+                    "Interpretation: α measures the immediate effect of market shocks; β measures volatility persistence. "
+                    "A high α + β indicates that volatility shocks may fade slowly. Values close to or above 1 "
+                    "require particular caution when interpreting the model."
+                )
+                if np.isfinite(persistence) and persistence >= 1:
+                    st.warning("Estimated GARCH persistence is at or above 1. Treat the fitted volatility forecast with caution.")
+                elif np.isfinite(persistence) and persistence > 0.95:
+                    st.warning("Volatility persistence is very high; shocks may take a long time to decay.")
+            except Exception as exc:
+                st.warning(f"ARCH/GARCH estimation could not be completed for {name}: {exc}")
 
         if info.get("longBusinessSummary"):
             with st.expander("About the business"):
