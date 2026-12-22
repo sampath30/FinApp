@@ -87,8 +87,9 @@ h1, h2, h3 { color: #102a43; letter-spacing: -0.025em; }
               linear-gradient(120deg, #102a43 0%, #145b66 55%, #0f9d76 100%);
   box-shadow: 0 14px 34px rgba(16,42,67,.16); margin: 0 0 22px 0; }
 .bankedge-brand-row { display: flex; align-items: center; gap: 14px; }
-.bankedge-nmims-icon { position: absolute; top: 12px; left: 14px; width: 34px; height: 34px; object-fit: contain;
-  background: #ffffff; border-radius: 7px; padding: 2px; box-shadow: 0 2px 9px rgba(0,0,0,.18); }
+.bankedge-nmims-header-icon { position: fixed; top: 8px; right: 132px; width: 34px; height: 34px; object-fit: contain;
+  background: #ffffff; border-radius: 6px; padding: 2px; box-shadow: 0 1px 5px rgba(16,42,67,.16); z-index: 999999; pointer-events: none; }
+@media (max-width: 700px) { .bankedge-nmims-header-icon { right: 104px; width: 29px; height: 29px; top: 9px; } }
 .bankedge-brand-row .bankedge-eyebrow { margin-bottom: 0; }
 .bankedge-brand-row h1 { margin-top: 3px !important; }
 .bankedge-eyebrow { text-transform: uppercase; letter-spacing: .16em; font-size: .76rem; font-weight: 750; color: #a8f0d3; }
@@ -368,7 +369,7 @@ if page == PAGES[0]:
 
     st.markdown(f"""
     <section class="bankedge-hero">
-      <img class="bankedge-nmims-icon" src="{nmims_logo_data_uri}" alt="SVKM's NMIMS logo" />
+      <img class="bankedge-nmims-header-icon" src="{nmims_logo_data_uri}" alt="SVKM's NMIMS logo" />
       <div class="bankedge-brand-row">
         <div>
           <div class="bankedge-eyebrow">Markets • Analytics • Research</div>
