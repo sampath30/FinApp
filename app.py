@@ -244,7 +244,7 @@ def bars(title, labels, series):
 
 # ---------- Sidebar ----------
 st.sidebar.title("📈 BankEdge")
-PAGES = ["🏠 Overview", "📈 Live market", "🔎 Stock analysis", "📝 Paper trading", "💼 Portfolio", "📚 Research results", "ℹ️ About"]
+PAGES = ["🏠 Overview", "📈 Live market", "🔎 Stock analysis", "📝 Paper trading", "💼 Portfolio Optimization", "📚 Research results", "ℹ️ About"]
 page = st.sidebar.radio("Menu", PAGES, label_visibility="collapsed")
 st.sidebar.divider()
 
@@ -367,6 +367,17 @@ if page == PAGES[0]:
       <span class="bankedge-chip">💼 Portfolio tools</span>
     </section>
     """, unsafe_allow_html=True)
+
+    # NMIMS affiliation mark: shown only on the Overview tab.
+    from pathlib import Path
+    logo_path = Path(__file__).resolve().parent / "nmims_logo.webp"
+    if logo_path.exists():
+        logo_col, note_col = st.columns([1, 5], vertical_alignment="center")
+        with logo_col:
+            st.image(str(logo_path), width=125)
+        with note_col:
+            st.caption("Developed by students of SVKM's NMIMS (Deemed-to-be University).")
+
     st.subheader("Market Overview")
     st.markdown('<div class="bankedge-section-note">Key indices, volatility and global indicators at a glance.</div>', unsafe_allow_html=True)
     market_metrics()
