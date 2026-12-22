@@ -241,6 +241,103 @@ def bars(title, labels, series):
     st.bar_chart(pd.DataFrame(series, index=labels), stack=False, horizontal=True)
 
 
+# ---------- ARCH and GARCH modelling ----------
+def arch_garch_section(bank_name, symbol):
+    st.markdown("---")
+    st.header("ARCH and GARCH Modelling")
+    st.caption(f"{bank_name}: models of time-varying volatility, estimated on daily log returns (%).")
+    try:
+        from arch import arch_model
+        from statsmodels.stats.diagnostic import het_arch
+    except ImportError:
+        st.warning("Add 'arch' to requirements.txt, then reboot the app to see this section.")
+        return
+
+    left, right = st.columns(2)
+    years = left.radio("Estimation period", ["2y", "5y", "10y"], index=1, horizontal=True, key="garch_period")
+    dist_label = right.radio("Error distribution", ["Student's t", "Normal"], horizontal=True, key="garch_dist")
+
+    d = history(symbol, years, "1d")
+    if d.empty:
+        st.info("Price history is unavailable for this bank right now.")
+        return
+    close = d["Close"][d["Close"] > 0]
+    r = (100 * np.log(close / close.shift(1))).dropna()
+    if len(r) < 250:
+        st.info("At least 250 daily returns are needed to estimate these models.")
+        return
+
+    st.subheader("Step 1: Test for ARCH effects")
+    lm_stat, lm_p = het_arch(r - r.mean(), nlags=5)[:2]
+    a, b, c = st.columns(3)
+    a.metric("Observations", f"{len(r):,}")
+    b.metric("ARCH-LM statistic (5 lags)", f"{lm_stat:.2f}")
+    c.metric("p-value", f"{lm_p:.4f}")
+    if lm_p < 0.05:
+        st.success("ARCH effects are present at the 5% level, so volatility modelling is justified.")
+    else:
+        st.warning("No significant ARCH effects at the 5% level. Interpret the models below with caution.")
+
+    st.subheader("Step 2: Estimate and compare models")
+    dist = "t" if dist_label == "Student's t" else "normal"
+    specs = {"ARCH(1)": dict(vol="ARCH", p=1), "GARCH(1,1)": dict(vol="GARCH", p=1, q=1)}
+    fits = {}
+    for label, spec in specs.items():
+        try:
+            fits[label] = arch_model(r, mean="Constant", dist=dist, **spec).fit(disp="off")
+        except Exception as exc:
+            st.warning(f"{label} could not be estimated: {exc}")
+    if not fits:
+        return
+
+    table(["Model", "Log-likelihood", "AIC", "BIC", "ARCH-LM p-value on residuals"],
+          [[label, f"{f.loglikelihood:.2f}", f"{f.aic:.2f}", f"{f.bic:.2f}",
+            f"{het_arch(f.std_resid.dropna(), nlags=5)[1]:.4f}"] for label, f in fits.items()])
+    best = min(fits, key=lambda k: fits[k].aic)
+    st.caption(f"Lowest AIC: {best}. A residual p-value above 0.05 means no remaining ARCH effect was detected.")
+
+    table(["Model", "Parameter", "Estimate", "Std. error", "p-value"],
+          [[label, name_, f"{f.params[name_]:.4f}", f"{f.std_err[name_]:.4f}", f"{f.pvalues[name_]:.4f}"]
+           for label, f in fits.items() for name_ in f.params.index])
+    for label, f in fits.items():
+        if f.convergence_flag != 0:
+            st.warning(f"{label} did not fully converge, so its estimates may be unreliable.")
+
+    st.subheader("Step 3: Conditional volatility")
+    fig = go.Figure()
+    for label, f in fits.items():
+        fig.add_trace(go.Scatter(x=r.index, y=f.conditional_volatility * np.sqrt(252), name=label))
+    fig.update_layout(yaxis_title="Annualised volatility (%)", legend=dict(orientation="h"),
+                      margin=dict(l=0, r=0, t=10, b=0), paper_bgcolor="rgba(255,255,255,0)",
+                      plot_bgcolor="rgba(255,255,255,0)", font=dict(color="#102a43"))
+    st.plotly_chart(fig, use_container_width=True)
+
+    if "GARCH(1,1)" in fits:
+        params = fits["GARCH(1,1)"].params
+        persistence = params["alpha[1]"] + params["beta[1]"]
+        stable = persistence < 0.999
+        x, y, z = st.columns(3)
+        x.metric("GARCH persistence (α + β)", f"{persistence:.3f}")
+        y.metric("Shock half-life",
+                 f"{np.log(0.5) / np.log(persistence):.1f} days" if stable and persistence > 0 else "n/a")
+        z.metric("Long-run annual volatility",
+                 f"{np.sqrt(params['omega'] / (1 - persistence) * 252):.2f}%" if stable else "n/a")
+
+    st.subheader("Step 4: 21-day volatility forecast")
+    horizon = 21
+    fig = go.Figure()
+    for label, f in fits.items():
+        variance = f.forecast(horizon=horizon, reindex=False).variance.values[-1]
+        fig.add_trace(go.Scatter(x=list(range(1, horizon + 1)), y=np.sqrt(variance * 252),
+                                 mode="lines+markers", name=label))
+    fig.update_layout(xaxis_title="Trading days ahead", yaxis_title="Annualised volatility (%)",
+                      legend=dict(orientation="h"), margin=dict(l=0, r=0, t=10, b=0),
+                      paper_bgcolor="rgba(255,255,255,0)", plot_bgcolor="rgba(255,255,255,0)",
+                      font=dict(color="#102a43"))
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption("Forecasts describe the size of likely price movements, not their direction.")
+
+
 # ---------- Sidebar ----------
 st.sidebar.title("📈 FINAPP")
 PAGES = ["🏠 Overview", "📈 Live market", "🔎 Stock analysis", "📝 Paper trading", "💼 Portfolio", "📚 Research results"]
@@ -511,6 +608,8 @@ elif page == PAGES[2]:
             sc1.metric("Hypothetical shock", f"{stock_shock:+.1f}%")
             sc2.metric("Stressed share price", f"₹{shocked_stock_price:,.2f}")
             sc3.metric("Impact on 100 shares", f"₹{(shocked_stock_price-stock_current_price)*100:+,.2f}")
+
+        arch_garch_section(name, symbol)
 
         if info.get("longBusinessSummary"):
             with st.expander("About the business"):
