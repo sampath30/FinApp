@@ -815,11 +815,71 @@ elif page == PAGES[6]:
 
     st.markdown("---")
     st.markdown("### About the Platform")
-    st.write(
-        "BankEdge is a banking and financial analytics platform designed to bring "
-        "market monitoring, individual bank-stock analysis, volatility modelling, "
-        "paper trading, portfolio optimisation and scenario analysis together in "
-        "one place. It combines market data with quantitative tools to support "
-        "learning, analysis and informed financial decision-making."
+    st.markdown(
+        "**BankEdge** is an integrated banking and financial analytics platform "
+        "developed to bring market monitoring, bank-equity research and portfolio "
+        "decision-support tools together in one accessible workspace. The platform "
+        "is designed to make financial data easier to explore and interpret by "
+        "combining market information with analytical methods commonly used in "
+        "investment research and risk management."
     )
-    st.caption("BankEdge is an academic analytics project. Market data may be delayed; outputs are illustrative and are not investment advice.")
+    st.markdown(
+        "Rather than looking at a bank stock or a portfolio through a single "
+        "measure, BankEdge encourages a broader view of performance and risk. "
+        "Users can monitor market movements, examine individual bank stocks, "
+        "study changes in volatility, test hypothetical trades and evaluate how "
+        "different portfolio choices may behave under alternative market conditions. "
+        "The aim is to connect these activities in one workflow, from observing "
+        "market data to interpreting results and comparing possible decisions."
+    )
+
+    st.markdown("### What the platform offers")
+    feature_cols = st.columns(2, gap="large")
+    feature_cards = [
+        ("📡 Market Monitoring", "A consolidated view of selected market indices and financial indicators to help users follow market direction and changing conditions."),
+        ("🏦 Bank-Stock Analysis", "Tools to explore selected banking stocks, review price behaviour and compare relevant performance and risk measures."),
+        ("📉 Volatility Modelling", "ARCH and GARCH-based analysis to examine time-varying volatility, understand volatility persistence and generate model-based forecasts."),
+        ("📝 Paper Trading", "A simulated trading environment for recording hypothetical trades and observing how a strategy may perform without placing actual market orders."),
+        ("💼 Portfolio Optimisation", "Portfolio-level analysis to compare allocations and assess the relationship between expected return, volatility and risk-adjusted performance."),
+        ("🧭 Scenario Analysis", "What-if analysis at stock and portfolio level to explore how changes in assumptions or market conditions can affect potential outcomes."),
+    ]
+    for i, (heading, description) in enumerate(feature_cards):
+        with feature_cols[i % 2]:
+            st.markdown(
+                f"<div style='background:#ffffff;border:1px solid #e5edf3;border-radius:14px;"
+                f"padding:17px 19px;margin:0 0 13px 0;min-height:125px;"
+                f"box-shadow:0 4px 14px rgba(16,42,67,.035);'>"
+                f"<div style='font-size:1.02rem;font-weight:750;color:#102a43;margin-bottom:7px;'>{heading}</div>"
+                f"<div style='color:#526779;line-height:1.55;'>{description}</div></div>",
+                unsafe_allow_html=True,
+            )
+
+    st.markdown("### How BankEdge supports analysis")
+    st.write(
+        "The platform brings together descriptive market information and "
+        "quantitative techniques. Market monitoring and stock analysis help "
+        "establish the context; volatility models add a view of changing risk; "
+        "paper trading provides a space to practise and track hypothetical "
+        "decisions; and portfolio optimisation and scenario analysis help users "
+        "compare alternatives at the individual-stock and portfolio levels. "
+        "Together, these components are intended to support a structured process "
+        "of exploration, evaluation and learning."
+    )
+
+    st.markdown("### Purpose and intended use")
+    st.write(
+        "BankEdge is intended for students, learners and users interested in "
+        "banking-sector markets, quantitative finance and portfolio analytics. "
+        "It can be used to understand how financial indicators are interpreted, "
+        "how volatility models are applied, and how portfolio decisions can be "
+        "evaluated using data-driven methods. The platform is an analytical and "
+        "educational aid: its outputs should be interpreted alongside the "
+        "underlying assumptions, data quality and broader market context."
+    )
+    st.info(
+        "**Important note:** BankEdge is an academic analytics project. Market "
+        "data may be delayed or incomplete, model outputs depend on the selected "
+        "data and assumptions, and simulated results do not represent actual "
+        "trading performance. Nothing on the platform should be treated as "
+        "personalised investment advice or a recommendation to buy or sell a security."
+    )
